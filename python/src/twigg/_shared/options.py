@@ -12,6 +12,10 @@ from .request import RequestOptions
 from .tools import Tool, ToolHandler
 
 ReasoningEffort = Literal["off", "low", "medium", "high", "x_high", "max"]
+#: `"auto"`, `"none"`, `"required"`, or `{"type": "tool", "name": ...}` to force one tool.
+ToolChoice = Literal["auto", "none", "required"] | Mapping[str, Any]
+#: Where the caller's tools run; `"automation"` holds recent calls open (see the API docs).
+ToolExecution = Literal["direct", "automation"]
 
 
 class TurnFields(TypedDict, total=False):
@@ -28,6 +32,11 @@ class TurnFields(TypedDict, total=False):
     system: str
     #: Refuse to close an unanswered tool call younger than this many seconds (1 to 600).
     wait_for_pending_tool_calls: int
+    #: Whether the model may, must or must not call a tool on this turn. Not stored.
+    tool_choice: ToolChoice
+    #: `{"type": "json_schema", "json_schema": {...}}` for a JSON answer, returned as the text.
+    response_format: Mapping[str, Any]
+    tool_execution: ToolExecution
     #: Generated when absent. Reusing one recovers the turn it started instead of repeating it.
     idempotency_key: str
     #: Rebuild the result from the run and history if the connection drops. Default true.
@@ -61,6 +70,14 @@ class ToolLoopFields(TypedDict, total=False):
     #: Sent with every turn of the loop.
     system: str
     wait_for_pending_tool_calls: int
+    tool_execution: ToolExecution
+    #: Sent with every turn of the loop, so the final answer follows it too.
+    response_format: Mapping[str, Any]
+    #: The first turn only; later turns are left to the model, or a forced choice never ends.
+    tool_choice: ToolChoice
+    #: Rewind the latest turn before the loop's first turn (see `regenerate` and `edit`).
+    trigger: Literal["regenerate", "edit"]
+    message_id: str
     recover: bool
     options: RequestOptions
 
@@ -73,6 +90,8 @@ class RetryFields(TypedDict, total=False):
     max_tokens: int
     reasoning_effort: ReasoningEffort
     system: str
+    tool_choice: ToolChoice
+    response_format: Mapping[str, Any]
     recover: bool
     options: RequestOptions
 

@@ -7,7 +7,14 @@ from typing import Any, Literal
 from typing_extensions import Unpack
 
 from .._generated.models import AbortAccepted
-from .._shared.options import ReasoningEffort, RetryFields, ToolLoopFields, TurnFields
+from .._shared.options import (
+    ReasoningEffort,
+    RetryFields,
+    ToolChoice,
+    ToolExecution,
+    ToolLoopFields,
+    TurnFields,
+)
 from .._shared.request import RequestOptions, compact
 from .._shared.result import TwiggWarning
 from .._shared.tools import Tool, ToolHandler
@@ -49,6 +56,11 @@ class Responses:
         user_metadata: Mapping[str, Any] | None = None,
         system: str | None = None,
         wait_for_pending_tool_calls: int | None = None,
+        tool_execution: ToolExecution | None = None,
+        tool_choice: ToolChoice | None = None,
+        response_format: Mapping[str, Any] | None = None,
+        trigger: Literal["regenerate", "edit"] | None = None,
+        message_id: Id | None = None,
         idempotency_key: str | None = None,
         retry_of: Id | None = None,
         recover: bool = True,
@@ -66,7 +78,12 @@ class Responses:
         `system` is appended to the configured instructions for this request only; it is not
         stored, so send it with every turn it applies to. `wait_for_pending_tool_calls` refuses,
         with 409 `tool_calls_pending`, a submission that would close an unanswered tool call
-        younger than that many seconds."""
+        younger than that many seconds.
+
+        `tool_choice` forces or forbids tool calls on this turn; `response_format` asks for JSON
+        matching a schema, returned as the text. `trigger` with `message_id` rewinds the latest
+        turn first: `"regenerate"` (with empty `input`) answers the last prompt again, `"edit"`
+        replaces it with `input`. Both delete what they replace."""
         return self._stream(
             chat_id,
             model=model,
@@ -77,6 +94,11 @@ class Responses:
             user_metadata=user_metadata,
             system=system,
             wait_for_pending_tool_calls=wait_for_pending_tool_calls,
+            tool_execution=tool_execution,
+            tool_choice=tool_choice,
+            response_format=response_format,
+            trigger=trigger,
+            message_id=message_id,
             idempotency_key=idempotency_key,
             retry_of=retry_of,
             recover=recover,
@@ -118,6 +140,11 @@ class Responses:
         user_metadata: Mapping[str, Any] | None = None,
         system: str | None = None,
         wait_for_pending_tool_calls: int | None = None,
+        tool_execution: ToolExecution | None = None,
+        tool_choice: ToolChoice | None = None,
+        response_format: Mapping[str, Any] | None = None,
+        trigger: Literal["regenerate", "edit"] | None = None,
+        message_id: Id | None = None,
         idempotency_key: str | None = None,
         retry_of: Id | None = None,
         recover: bool = True,
@@ -134,6 +161,11 @@ class Responses:
             user_metadata=user_metadata,
             system=system,
             wait_for_pending_tool_calls=wait_for_pending_tool_calls,
+            tool_execution=tool_execution,
+            tool_choice=tool_choice,
+            response_format=response_format,
+            trigger=trigger,
+            message_id=None if message_id is None else str(message_id),
             idempotency_key=idempotency_key,
             retry_of=None if retry_of is None else str(retry_of),
             chat=chat,
@@ -158,6 +190,8 @@ class Responses:
         max_tokens: int | None = None,
         reasoning_effort: ReasoningEffort | None = None,
         system: str | None = None,
+        tool_choice: ToolChoice | None = None,
+        response_format: Mapping[str, Any] | None = None,
         recover: bool = True,
         options: RequestOptions | None = None,
     ) -> ResponseStream:
@@ -172,6 +206,8 @@ class Responses:
             max_tokens=max_tokens,
             reasoning_effort=reasoning_effort,
             system=system,
+            tool_choice=tool_choice,
+            response_format=response_format,
             retry_of=run_id,
             recover=recover,
             options=options,
@@ -200,6 +236,11 @@ class Responses:
         user_metadata: Mapping[str, Any] | None = None,
         system: str | None = None,
         wait_for_pending_tool_calls: int | None = None,
+        tool_execution: ToolExecution | None = None,
+        tool_choice: ToolChoice | None = None,
+        response_format: Mapping[str, Any] | None = None,
+        trigger: Literal["regenerate", "edit"] | None = None,
+        message_id: Id | None = None,
         recover: bool = True,
         options: RequestOptions | None = None,
     ) -> ToolRunner:
@@ -209,7 +250,11 @@ class Responses:
         `tools` are sent with every turn and run locally; `handlers` answer tools published to
         the namespace, by name. A tool that raises goes back to the model as an error result
         unless `on_tool_error="throw"`. Turn `n` is submitted with `f"{idempotency_key}-{n}"`,
-        so a loop restarted with the same key recovers turns that already ran."""
+        so a loop restarted with the same key recovers turns that already ran.
+
+        `response_format` applies to every turn, so the final answer follows it. `tool_choice`,
+        `trigger` and `message_id` apply to the first turn only: a forced choice on every turn
+        would call tools forever, and a rewind happens once."""
         return self._run_tools(
             chat_id,
             model=model,
@@ -225,6 +270,11 @@ class Responses:
             user_metadata=user_metadata,
             system=system,
             wait_for_pending_tool_calls=wait_for_pending_tool_calls,
+            tool_execution=tool_execution,
+            tool_choice=tool_choice,
+            response_format=response_format,
+            trigger=trigger,
+            message_id=message_id,
             recover=recover,
             options=options,
         )
@@ -259,6 +309,11 @@ class Responses:
         user_metadata: Mapping[str, Any] | None = None,
         system: str | None = None,
         wait_for_pending_tool_calls: int | None = None,
+        tool_execution: ToolExecution | None = None,
+        tool_choice: ToolChoice | None = None,
+        response_format: Mapping[str, Any] | None = None,
+        trigger: Literal["regenerate", "edit"] | None = None,
+        message_id: Id | None = None,
         recover: bool = True,
         options: RequestOptions | None = None,
     ) -> ToolRunner:
@@ -270,7 +325,15 @@ class Responses:
             "user_metadata": user_metadata,
             "system": system,
             "wait_for_pending_tool_calls": wait_for_pending_tool_calls,
+            "tool_execution": tool_execution,
+            "response_format": response_format,
             "chat": chat,
+        }
+        # Acting on the turn they arrive with, so the runner sends them once.
+        first_turn: dict[str, Any] = {
+            "tool_choice": tool_choice,
+            "trigger": trigger,
+            "message_id": None if message_id is None else str(message_id),
         }
         return ToolRunner(
             self,
@@ -283,6 +346,7 @@ class Responses:
             on_tool_error=on_tool_error,
             idempotency_key=idempotency_key,
             stream_options={"recover": recover, "options": options},
+            first_turn={k: v for k, v in first_turn.items() if v is not None},
         )
 
     def _resolve_model(self, model: str | None) -> str:

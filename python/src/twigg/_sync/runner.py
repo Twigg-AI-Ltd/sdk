@@ -70,6 +70,7 @@ class ToolRunner:
         on_tool_error: Literal["send", "throw"],
         idempotency_key: str | None,
         stream_options: dict[str, Any],
+        first_turn: Mapping[str, Any] | None = None,
     ) -> None:
         self._responses = responses
         self._chat = chat
@@ -81,6 +82,8 @@ class ToolRunner:
         self._on_tool_error = on_tool_error
         self._idempotency_key = idempotency_key
         self._stream_options = stream_options
+        #: Sent with the first turn only (`tool_choice`, `trigger`, `message_id`).
+        self._first_turn = dict(first_turn or {})
         self._events: list[ToolRunEvent] = []
         self._driver: Generator[ToolRunEvent, None, None] | None = None
         self._lock = Lock()
@@ -165,6 +168,7 @@ class ToolRunner:
             stream = self._responses._stream(
                 self._chat,
                 **self._request,
+                **(self._first_turn if iteration == 0 else {}),
                 input=parts,
                 tools=definitions or None,
                 idempotency_key=(

@@ -1220,6 +1220,17 @@
               "null"
             ]
           },
+          "message_id": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ChatPartId",
+                "description": "With `trigger`: a part id from the chat's latest turn, as history\nreturns it. For `regenerate`, the last prompt or any part after it (the\nreply's id, usually); for `edit`, the last prompt itself. An id from an\nolder turn is refused with 422 `rewind_not_latest`, which also guards\nagainst a client whose view of the chat is out of date."
+              }
+            ]
+          },
           "model": {
             "description": "The catalogue `name`, as `GET /api/v1/models` lists it — **not** the\nstring the provider spells it with.\n\nThe two are separate columns precisely so this one can stay stable: the\nwire name carries snapshot dates that vendors move under us, and a\ncustomer who pinned one would break the day an alias was re-pointed.\n\nOnly an **active** model resolves; a withdrawn one would open a turn\nnothing can continue.",
             "type": "string"
@@ -1231,7 +1242,18 @@
               },
               {
                 "$ref": "#/components/schemas/ReasoningEffort",
-                "description": "How hard the model should think, where it can. Coerced with a warning\nrather than rejected when the model cannot honour it."
+                "description": "How hard the model should think, where it can. Coerced with a warning\nrather than rejected when the model cannot honour it. When omitted, no\neffort is sent and the model runs at its provider's own default, the\nsame as a direct integration that leaves the setting out."
+              }
+            ]
+          },
+          "response_format": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ResponseFormat",
+                "description": "Constrain the answer to JSON matching a schema, in OpenAI's shape:\n`{\"type\": \"json_schema\", \"json_schema\": {\"name\", \"schema\", \"strict\"}}`.\nUses the provider's native structured outputs (OpenAI `text.format`,\nAnthropic `output_config.format`, Gemini `responseJsonSchema`); the JSON\narrives as the turn's ordinary text, so it streams as text deltas and\nlands in `text` when `stream` is false. The schema's root must be an\nobject, it may be at most 32 KB, and it counts against the context\nbudget. A model without structured outputs answers in free text and the\nrun carries a `structured_output_unsupported` warning. If the model\ncalls a tool, the constraint applies to the answer that follows the\ntool results. Applies to this turn only and is not stored, so send it\nagain on a retry or the next step of a tool loop."
               }
             ]
           },
@@ -1261,6 +1283,21 @@
               }
             ]
           },
+          "tool_choice": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ToolChoice",
+                "description": "Whether the model may, must or must not call a tool on this turn:\n`\"auto\"` (the default), `\"none\"`, `\"required\"`, or\n`{\"type\": \"tool\", \"name\": \"...\"}`. A named tool must be among this\nrequest's `tools` or the namespace's saved tools, or the request is\nrefused with HTTP 422; `required` or a named tool on a turn with no tools\nis refused the same way. A model that cannot be forced (current\nAnthropic models, and any Anthropic model while it reasons) is sent\n`auto` instead, with a `tool_choice_downgraded` warning. Applies to this\nturn only and is not stored, so send it again on a retry."
+              }
+            ]
+          },
+          "tool_execution": {
+            "$ref": "#/components/schemas/ToolExecution",
+            "description": "Where this caller's tools run. `direct` (the default) is a caller running\nits own tool loop: open tool calls are closed by the next submission,\nand a `tool_result` for a closed call is refused with 409.\n\n`automation` is for automation platforms such as n8n, where tools run in\na workflow execution and a second user message can arrive while one is\nstill running. Open calls are protected for `wait_for_pending_tool_calls`\nseconds (30 if unset). A `tool_result` that arrives after its call was\nclosed with an unknown outcome is not refused: it is stored as a prompt\npart telling the model what the tool returned, and the turn answers it.\nA result for a call that a real result already closed, or for an id\nnever issued, is still refused."
+          },
           "tools": {
             "description": "Tools for this request alone, in the same shape a published bundle uses.\n\nThe **nearest** level there is, so one of these shadows a namespace or\norg-global tool of the same name. They are charged against the context\nbudget like any other tool, because the provider charges for them.",
             "items": {
@@ -1269,6 +1306,17 @@
             "type": [
               "array",
               "null"
+            ]
+          },
+          "trigger": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RewindTrigger",
+                "description": "Rewind the chat's latest turn before running this one. Destructive:\nwhat it replaces is deleted from history. `regenerate` deletes\neverything after the last prompt and answers it again (send\n`input: []`); `edit` deletes the last prompt and everything after it,\nthen runs the prompt in `input` in its place. Requires `message_id`.\nWorks with `idempotency_key` and returns `chat_busy` like any other\nturn. Cannot be combined with `retry_of`."
+              }
             ]
           },
           "user_metadata": {
@@ -1282,7 +1330,7 @@
               },
               {
                 "$ref": "#/components/schemas/PendingCallWindow",
-                "description": "Protect unanswered tool calls younger than this many seconds (1 to 600).\n\nBy default, a submission that does not answer the chat's open tool calls\ncloses them, recording each as abandoned. With this set, a submission\nthat would close a call younger than the window is refused with 409\n`tool_calls_pending` and a `Retry-After` header instead, and nothing is\nwritten. Use it when tools run elsewhere, such as in an automation\nworkflow, and a second user message can arrive while a tool is running."
+                "description": "Protect unanswered tool calls younger than this many seconds (1 to 600).\n\nBy default, a submission that does not answer the chat's open tool calls\ncloses them, recording each as abandoned. With this set, a submission\nthat would close a call younger than the window is refused with 409\n`tool_calls_pending` and a `Retry-After` header instead, and nothing is\nwritten. Use it when tools run elsewhere, such as in an automation\nworkflow, and a second user message can arrive while a tool is running.\n\nSuperseded by `tool_execution: \"automation\"`, which turns this on with a\n30-second default; set both to choose a different window."
               }
             ]
           }
@@ -1965,9 +2013,14 @@
         "type": "object"
       },
       "HistoryReasoning": {
-        "description": "Reasoning text exposed by the provider. Text may be empty when the\nprovider hides its reasoning. Replay signatures are not returned.",
+        "description": "Reasoning text exposed by the provider. Replay signatures are not\nreturned.",
         "properties": {
+          "redacted": {
+            "description": "`true` when the provider kept its reasoning hidden and returned only\nan encrypted token. The part is still stored and replayed to the\nmodel, which is why it appears here; a UI can skip it.",
+            "type": "boolean"
+          },
           "text": {
+            "description": "Empty when the provider returned no readable reasoning.",
             "type": "string"
           },
           "type": {
@@ -1979,6 +2032,7 @@
         },
         "required": [
           "text",
+          "redacted",
           "type"
         ],
         "type": "object"
@@ -2256,7 +2310,7 @@
         "description": "A tool the assistant called.",
         "properties": {
           "arguments": {
-            "description": "A JSON object, or a string holding one.",
+            "description": "A JSON object, or a string holding one. History returns it as a\nstring, so that form imports unchanged.",
             "type": "object"
           },
           "created_at": {
@@ -2267,6 +2321,7 @@
             ]
           },
           "name": {
+            "description": "The tool's name. `tool_name` is accepted too, which is what history\nreturns, so a history `tool_call` part can be imported unchanged.",
             "type": "string"
           },
           "tool_use_id": {
@@ -2379,6 +2434,55 @@
           }
         ],
         "description": "An instruction version with its body — what the editor loads."
+      },
+      "JsonSchemaResponseFormat": {
+        "description": "Answer with JSON matching a schema. The JSON arrives as the turn's ordinary text output.",
+        "properties": {
+          "json_schema": {
+            "$ref": "#/components/schemas/JsonSchemaSpec"
+          },
+          "type": {
+            "description": "Always `\"json_schema\"`.",
+            "pattern": "^json_schema$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "json_schema"
+        ],
+        "type": "object"
+      },
+      "JsonSchemaSpec": {
+        "properties": {
+          "description": {
+            "description": "What the output is for. Passed to providers that accept it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "1 to 64 letters, digits, `_` or `-`.",
+            "type": "string"
+          },
+          "schema": {
+            "description": "A JSON Schema whose root has `\"type\": \"object\"`, at most 32 KB. Counted\nagainst the context budget. Write it to the strictest provider you\ntarget: `additionalProperties: false` on every object and every\nproperty listed in `required` works everywhere.",
+            "type": "object"
+          },
+          "strict": {
+            "description": "Ask for strict schema adherence where the provider makes it optional\n(OpenAI). Omit for the provider's default.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "schema"
+        ],
+        "type": "object"
       },
       "LlmErrorKind": {
         "enum": [
@@ -2566,6 +2670,14 @@
         "format": "uuid",
         "type": "string"
       },
+      "ModelRef": {
+        "description": "A catalogue model name, such as `gpt-6-luna`, or a catalogue model UUID.",
+        "examples": [
+          "gpt-6-luna"
+        ],
+        "minLength": 1,
+        "type": "string"
+      },
       "ModelRoutedWarning": {
         "description": "The request named a router, and this is the model it chose. Always\npresent on a routed turn, so the customer can see what ran and why.",
         "properties": {
@@ -2627,6 +2739,25 @@
       "Money": {
         "description": "A signed monetary amount in the stated currency. Negative amounts debit a balance; positive amounts credit it.",
         "type": "string"
+      },
+      "NamedToolChoice": {
+        "description": "Force the model to call this tool.",
+        "properties": {
+          "name": {
+            "description": "A tool among the request's `tools` or the namespace's saved tools.",
+            "type": "string"
+          },
+          "type": {
+            "description": "Always `\"tool\"`.",
+            "pattern": "^tool$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "name"
+        ],
+        "type": "object"
       },
       "Namespace": {
         "maxLength": 255,
@@ -2974,8 +3105,9 @@
             "$ref": "#/components/schemas/ContextBudget"
           },
           "model_ids": {
+            "description": "Catalogue model names or catalogue UUIDs; the two may be mixed.",
             "items": {
-              "$ref": "#/components/schemas/ModelId"
+              "$ref": "#/components/schemas/ModelRef"
             },
             "type": "array"
           },
@@ -3555,6 +3687,24 @@
           }
         ]
       },
+      "ResponseFormat": {
+        "description": "The shape the answer must take. {\"type\": \"json_schema\", \"json_schema\": {...}} constrains the answer to JSON matching the schema, using the provider's native structured outputs; the JSON arrives as ordinary text. A model without structured outputs answers in free text and the run carries a structured_output_unsupported warning. Applies to this turn only and is not stored.",
+        "discriminator": {
+          "mapping": {
+            "json_schema": "#/components/schemas/JsonSchemaResponseFormat",
+            "text": "#/components/schemas/TextResponseFormat"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TextResponseFormat"
+          },
+          {
+            "$ref": "#/components/schemas/JsonSchemaResponseFormat"
+          }
+        ]
+      },
       "ResponseReasoning": {
         "description": "Reasoning text the provider exposed. May be empty when the provider\nhides its reasoning.",
         "properties": {
@@ -3752,6 +3902,14 @@
           "kind"
         ],
         "type": "object"
+      },
+      "RewindTrigger": {
+        "description": "`regenerate` answers the last prompt again; `edit` replaces it.\n\nBoth are **destructive** and reach only the latest turn: the last prompt\nand everything after it, which compaction never summarises. What they\nreplace is deleted, not hidden.",
+        "enum": [
+          "regenerate",
+          "edit"
+        ],
+        "type": "string"
       },
       "RouteDecision": {
         "description": "How a routed turn's model was decided. Reported to the customer, so a\nfallback is never silent.",
@@ -4214,6 +4372,25 @@
         ],
         "type": "string"
       },
+      "StructuredOutputUnsupportedWarning": {
+        "description": "A `json_schema` response format was dropped because this model has no\nstructured outputs. The answer is free text; ask for JSON in the prompt\nand validate it, or pick a model that supports the feature.",
+        "properties": {
+          "code": {
+            "enum": [
+              "structured_output_unsupported"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "code"
+        ],
+        "type": "object"
+      },
       "SubmittedMedia": {
         "additionalProperties": false,
         "description": "An inline attachment. Supply standard base64 bytes without a data-URI prefix and the matching MIME type. Model-specific format, byte and count limits apply.",
@@ -4387,6 +4564,20 @@
         ],
         "type": "object"
       },
+      "TextResponseFormat": {
+        "description": "Free text, the default.",
+        "properties": {
+          "type": {
+            "description": "Always `\"text\"`.",
+            "pattern": "^text$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
       "TextRules": {
         "additionalProperties": false,
         "description": "Truncation policies for older user prompts and assistant messages. The current exchange and configured anchor remain protected.",
@@ -4444,6 +4635,45 @@
         ],
         "type": "object"
       },
+      "ToolChoice": {
+        "description": "Whether the model may, must or must not call a tool on this turn. \"auto\" (the default) lets the model decide; \"none\" forbids tool calls; \"required\" forces at least one; {\"type\": \"tool\", \"name\": ...} forces that tool, which must be among the request's tools or the namespace's saved tools. Applies to this turn only and is not stored.",
+        "oneOf": [
+          {
+            "enum": [
+              "auto",
+              "none",
+              "required"
+            ],
+            "type": "string"
+          },
+          {
+            "$ref": "#/components/schemas/NamedToolChoice"
+          }
+        ]
+      },
+      "ToolChoiceDowngradedWarning": {
+        "description": "A forced `tool_choice` (`required` or a named tool) was sent as `auto`,\nbecause this model, or this model with reasoning on, cannot be forced to\ncall a tool. The model may still call one; it is no longer obliged to.",
+        "properties": {
+          "code": {
+            "enum": [
+              "tool_choice_downgraded"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "requested": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "requested",
+          "code"
+        ],
+        "type": "object"
+      },
       "ToolDefinition": {
         "description": "A named tool with a description and JSON Schema parameters. Parameters must be a valid schema describing an object; external schema references are not supported.",
         "properties": {
@@ -4472,6 +4702,13 @@
           "input_schema"
         ],
         "type": "object"
+      },
+      "ToolExecution": {
+        "enum": [
+          "direct",
+          "automation"
+        ],
+        "type": "string"
       },
       "ToolFieldDroppedWarning": {
         "description": "A tool definition carried a field the target provider has no equivalent\nfor (Google has no `strict`; only Anthropic has document `title` /\n`context`). Dropped on translation.",
@@ -4662,6 +4899,8 @@
             "reasoning_cannot_be_disabled": "#/components/schemas/ReasoningCannotBeDisabledWarning",
             "reasoning_effort_clamped": "#/components/schemas/ReasoningEffortClampedWarning",
             "reasoning_not_supported": "#/components/schemas/ReasoningNotSupportedWarning",
+            "structured_output_unsupported": "#/components/schemas/StructuredOutputUnsupportedWarning",
+            "tool_choice_downgraded": "#/components/schemas/ToolChoiceDowngradedWarning",
             "tool_field_dropped": "#/components/schemas/ToolFieldDroppedWarning"
           },
           "propertyName": "code"
@@ -4687,6 +4926,12 @@
           },
           {
             "$ref": "#/components/schemas/ForeignArtifactsStrippedWarning"
+          },
+          {
+            "$ref": "#/components/schemas/ToolChoiceDowngradedWarning"
+          },
+          {
+            "$ref": "#/components/schemas/StructuredOutputUnsupportedWarning"
           }
         ]
       },
@@ -5207,6 +5452,12 @@
               },
               {
                 "$ref": "#/components/schemas/ForeignArtifactsStrippedWarning"
+              },
+              {
+                "$ref": "#/components/schemas/ToolChoiceDowngradedWarning"
+              },
+              {
+                "$ref": "#/components/schemas/StructuredOutputUnsupportedWarning"
               }
             ]
           },
@@ -7327,7 +7578,7 @@
     },
     "/api/v1/chats/{chat_id}/responses": {
       "post": {
-        "description": "Submit a prompt or tool results. By default the answer streams as server-sent events: failures before the first byte use HTTP errors and later failures use the error event. With \"stream\": false the answer is one JSON object and every failure is an HTTP error; failures after the turn started carry details.run_id, and reusing an idempotency_key whose run finished, with the same input, returns that run's result with replayed: true. Dropping the connection does not cancel the turn. A chat already running a turn returns 409 chat_busy with Retry-After. A reused idempotency key otherwise returns 409 idempotency_key_reused with details.run_id. With wait_for_pending_tool_calls set, a submission that would close a recent unanswered tool call returns 409 tool_calls_pending with Retry-After.",
+        "description": "Submit a prompt or tool results. By default the answer streams as server-sent events: failures before the first byte use HTTP errors and later failures use the error event. With \"stream\": false the answer is one JSON object and every failure is an HTTP error; failures after the turn started carry details.run_id, and reusing an idempotency_key whose run finished, with the same input, returns that run's result with replayed: true. Dropping the connection does not cancel the turn. A chat already running a turn returns 409 chat_busy with Retry-After. A reused idempotency key otherwise returns 409 idempotency_key_reused with details.run_id. With wait_for_pending_tool_calls set, a submission that would close a recent unanswered tool call returns 409 tool_calls_pending with Retry-After. With tool_execution \"automation\", that window defaults to 30 seconds, and a tool_result for a call already closed with an unknown outcome is stored as a note and answered instead of refused.",
         "operationId": "createResponse",
         "parameters": [
           {
@@ -7948,11 +8199,12 @@
             }
           },
           {
+            "description": "The catalogue model name (`gpt-6-luna`) or its catalogue UUID.",
             "in": "query",
             "name": "model",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/ModelId"
+              "$ref": "#/components/schemas/ModelRef"
             }
           }
         ],
@@ -8063,11 +8315,12 @@
             }
           },
           {
+            "description": "The catalogue model name (`gpt-6-luna`) or its catalogue UUID.",
             "in": "query",
             "name": "model",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/ModelId"
+              "$ref": "#/components/schemas/ModelRef"
             }
           }
         ],
@@ -9128,11 +9381,12 @@
             }
           },
           {
+            "description": "The catalogue model name (`gpt-6-luna`) or its catalogue UUID.",
             "in": "query",
             "name": "model",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/ModelId"
+              "$ref": "#/components/schemas/ModelRef"
             }
           }
         ],

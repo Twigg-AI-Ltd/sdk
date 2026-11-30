@@ -168,7 +168,7 @@ def test_recovers_from_a_drop_mid_turn() -> None:
             history_page(
                 [
                     part(1, "user", {"type": "prompt", "text": "Hi"}, "2026-10-14T10:00:00Z"),
-                    part(2, "assistant", {"type": "reasoning", "text": "think"}),
+                    part(2, "assistant", {"type": "reasoning", "text": "think", "redacted": False}),
                     part(3, "assistant", {"type": "message", "text": "Hallo"}),
                     part(
                         4,
