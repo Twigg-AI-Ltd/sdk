@@ -121,12 +121,18 @@ export class ToolRunner implements AsyncIterable<ToolRunEvent> {
     const definitions = tools.map((t) => t.definition);
     const turns: ResponseResult[] = [];
     let input = request.input;
+    // Fields that act on the turn they arrive with, not on the loop: a rewind or retry must
+    // happen once, and a forced tool_choice on every step would call tools forever. Later
+    // steps leave them out; response_format, system and the rest apply to every step.
+    const { retry_of, trigger, message_id, tool_choice, ...everyTurn } = request;
+    const firstTurn = { retry_of, trigger, message_id, tool_choice };
 
     for (let iteration = 0; ; iteration++) {
       const stream = this.responses.createAt(
         this.chat,
         {
-          ...request,
+          ...everyTurn,
+          ...(iteration === 0 ? stripUndefined(firstTurn) : {}),
           input,
           ...(definitions.length > 0 ? { tools: definitions } : {}),
           ...(idempotencyKey ? { idempotency_key: `${idempotencyKey}-${iteration}` } : {}),
@@ -259,4 +265,10 @@ async function pool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>
   });
   await Promise.all(workers);
   return results;
+}
+
+function stripUndefined<T extends Record<string, unknown>>(fields: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(fields).filter(([, value]) => value !== undefined),
+  ) as Partial<T>;
 }

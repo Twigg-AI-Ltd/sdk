@@ -11,8 +11,10 @@ Client libraries for the [Twigg API](https://twigg.ai/docs).
 You do not need an SDK to use Twigg: the API is plain HTTP and there is no client-side state to
 keep in sync. The SDKs remove the fiddly parts.
 
-Version 0.4.0 of every package needs Twigg API 0.1.5 or later to update chats, list a chat's
-runs, read usage totals, attach `client_data` and delete by namespace prefix; 0.1.4 or later to
+Version 0.5.0 of every package needs Twigg API 0.1.7 or later for `tool_choice`,
+`response_format`, `regenerate` and `edit`; 0.1.6 or later for `tool_execution`; 0.1.5 or later to
+update chats, list a chat's runs, read usage totals, attach `client_data` and delete by namespace
+prefix; 0.1.4 or later to
 import conversations; and 0.1.3 or later for chats by external id, per-request system prompts
 and `wait_for_pending_tool_calls`.
 

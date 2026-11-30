@@ -36,6 +36,8 @@ pip install twigg && python python/02_send.py
 | 18 | A chat addressed by your own id (a phone number): created by its first message |
 | 19 | Import a conversation from elsewhere into a chat by your own id, then continue it |
 | 20 | Rename a chat, merge its metadata, and keep your own `client_data` beside a message |
+| 21 | Structured output with `response_format`, and forcing a tool with `tool_choice` |
+| 22 | Regenerate the last answer, then edit the last prompt |
 
 `cli/` is configuration as code with `@twigg/cli`: `bash cli/run.sh` validates, plans, applies,
 re-plans, resolves and then withdraws `cli/twigg.config.yaml` in the `examples/cli` namespace.

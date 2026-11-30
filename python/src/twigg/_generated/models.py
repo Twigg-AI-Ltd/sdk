@@ -436,14 +436,23 @@ class HistoryPrompt(BaseModel):
 
 class HistoryReasoning(BaseModel):
     """
-    Reasoning text exposed by the provider. Text may be empty when the
-    provider hides its reasoning. Replay signatures are not returned.
+    Reasoning text exposed by the provider. Replay signatures are not
+    returned.
     """
 
     model_config = ConfigDict(
         extra="allow",
     )
+    redacted: bool
+    """
+    `true` when the provider kept its reasoning hidden and returned only
+    an encrypted token. The part is still stored and replayed to the
+    model, which is why it appears here; a UI can skip it.
+    """
     text: str
+    """
+    Empty when the provider returned no readable reasoning.
+    """
     type: Literal["reasoning"]
 
 
@@ -507,10 +516,15 @@ class ImportToolCall(BaseModel):
     )
     arguments: dict[str, Any]
     """
-    A JSON object, or a string holding one.
+    A JSON object, or a string holding one. History returns it as a
+    string, so that form imports unchanged.
     """
     created_at: AwareDatetime | None = None
     name: str
+    """
+    The tool's name. `tool_name` is accepted too, which is what history
+    returns, so a history `tool_call` part can be imported unchanged.
+    """
     tool_use_id: str
     type: Literal["tool_call"]
 
@@ -531,6 +545,38 @@ class ImportToolResult(BaseModel):
     type: Literal["tool_result"]
 
 
+class JsonSchemaSpec(BaseModel):
+    model_config = ConfigDict(
+        extra="allow",
+    )
+    description: str | None = None
+    """
+    What the output is for. Passed to providers that accept it.
+    """
+    name: str
+    """
+    1 to 64 letters, digits, `_` or `-`.
+    """
+    schema_: Annotated[dict[str, Any], Field(alias="schema")]
+    """
+    A JSON Schema whose root has `"type": "object"`, at most 32 KB. Counted
+    against the context budget. Write it to the strictest provider you
+    target: `additionalProperties: false` on every object and every
+    property listed in `required` works everywhere.
+    """
+    strict: bool | None = None
+    """
+    Ask for strict schema adherence where the provider makes it optional
+    (OpenAI). Omit for the provider's default.
+    """
+
+
+ModelRef = TypeAliasType("ModelRef", Annotated[str, Field(examples=["gpt-6-luna"], min_length=1)])
+"""
+A catalogue model name, such as `gpt-6-luna`, or a catalogue model UUID.
+"""
+
+
 class ModelUsageGroup(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -538,6 +584,24 @@ class ModelUsageGroup(BaseModel):
     dimension: Literal["model"]
     model_id: UUID | None = None
     model_name: str | None = None
+
+
+class NamedToolChoice(BaseModel):
+    """
+    Force the model to call this tool.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+    )
+    name: str
+    """
+    A tool among the request's `tools` or the namespace's saved tools.
+    """
+    type: Annotated[str, Field()]
+    """
+    Always `"tool"`.
+    """
 
 
 Namespace = TypeAliasType(
@@ -865,6 +929,20 @@ class ServerToolUsage(BaseModel):
     provider_cost: str | None = None
 
 
+class StructuredOutputUnsupportedWarning(BaseModel):
+    """
+    A `json_schema` response format was dropped because this model has no
+    structured outputs. The answer is free text; ask for JSON in the prompt
+    and validate it, or pick a model that supports the feature.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+    )
+    code: Literal["structured_output_unsupported"]
+    model: str
+
+
 class SubmittedMedia(BaseModel):
     """
     An inline attachment. Supply standard base64 bytes without a data-URI prefix and the matching MIME type. Model-specific format, byte and count limits apply.
@@ -926,6 +1004,35 @@ class TextDelta(BaseModel):
     )
     kind: Literal["text"]
     text: str
+
+
+class TextResponseFormat(BaseModel):
+    """
+    Free text, the default.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+    )
+    type: Annotated[Literal["text"], Field()]
+    """
+    Always `"text"`.
+    """
+
+
+class ToolChoiceDowngradedWarning(BaseModel):
+    """
+    A forced `tool_choice` (`required` or a named tool) was sent as `auto`,
+    because this model, or this model with reasoning on, cannot be forced to
+    call a tool. The model may still call one; it is no longer obliged to.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+    )
+    code: Literal["tool_choice_downgraded"]
+    model: str
+    requested: str
 
 
 class ToolInputDelta(BaseModel):
@@ -1135,6 +1242,18 @@ class WarningTranslationWarning6(ReasoningEffortClampedWarning, WarningTranslati
 
 
 class WarningTranslationWarning8(ForeignArtifactsStrippedWarning, WarningTranslationWarning1):
+    model_config = ConfigDict(
+        extra="allow",
+    )
+
+
+class WarningTranslationWarning9(ToolChoiceDowngradedWarning, WarningTranslationWarning1):
+    model_config = ConfigDict(
+        extra="allow",
+    )
+
+
+class WarningTranslationWarning10(StructuredOutputUnsupportedWarning, WarningTranslationWarning1):
     model_config = ConfigDict(
         extra="allow",
     )
@@ -1563,6 +1682,21 @@ class InstructionResponse(ConfigVersionResponse):
     body: str
 
 
+class JsonSchemaResponseFormat(BaseModel):
+    """
+    Answer with JSON matching a schema. The JSON arrives as the turn's ordinary text output.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+    )
+    json_schema: JsonSchemaSpec
+    type: Annotated[Literal["json_schema"], Field()]
+    """
+    Always `"json_schema"`.
+    """
+
+
 class MediaLimitExceededWarning(BaseModel):
     """
     Historical attachments exceeded the target model's byte or request-count
@@ -1947,6 +2081,8 @@ TranslationWarning = TypeAliasType(
         | Annotated[ReasoningEffortClampedWarning, Tag("reasoning_effort_clamped")]
         | Annotated[ToolFieldDroppedWarning, Tag("tool_field_dropped")]
         | Annotated[ForeignArtifactsStrippedWarning, Tag("foreign_artifacts_stripped")]
+        | Annotated[ToolChoiceDowngradedWarning, Tag("tool_choice_downgraded")]
+        | Annotated[StructuredOutputUnsupportedWarning, Tag("structured_output_unsupported")]
         | Annotated[UnknownTranslationWarning, Tag("__unknown__")],
         _tagged(
             "code",
@@ -1958,6 +2094,8 @@ TranslationWarning = TypeAliasType(
                 "reasoning_effort_clamped",
                 "tool_field_dropped",
                 "foreign_artifacts_stripped",
+                "tool_choice_downgraded",
+                "structured_output_unsupported",
             ),
         ),
     ],
@@ -2380,7 +2518,10 @@ class PublishContextBudgetRequest(BaseModel):
         extra="allow",
     )
     budget: ContextBudget
-    model_ids: list[UUID] | None = None
+    model_ids: list[ModelRef] | None = None
+    """
+    Catalogue model names or catalogue UUIDs; the two may be mixed.
+    """
     namespace: Namespace | None = None
 
 
@@ -2447,6 +2588,8 @@ class TranslationWarningsEventData(BaseModel):
         | WarningTranslationWarning6
         | WarningTranslationWarning7
         | WarningTranslationWarning8
+        | WarningTranslationWarning9
+        | WarningTranslationWarning10
     ]
 
 
@@ -2584,6 +2727,7 @@ class CreateResponseRequest(BaseModel):
     Output ceiling. Only ever **lowered** — by the model's own ceiling, and
     by what the balance can pay for.
     """
+    message_id: UUID | None = None
     model: str
     """
     The catalogue `name`, as `GET /api/v1/models` lists it — **not** the
@@ -2597,6 +2741,7 @@ class CreateResponseRequest(BaseModel):
     nothing can continue.
     """
     reasoning_effort: Literal["off", "low", "medium", "high", "x_high", "max"] | str | None = None
+    response_format: TextResponseFormat | JsonSchemaResponseFormat | None = None
     retry_of: UUID | None = None
     stream: bool | None = None
     """
@@ -2612,6 +2757,22 @@ class CreateResponseRequest(BaseModel):
     makes retrying it safe.
     """
     system: SystemPrompt | None = None
+    tool_choice: Literal["auto", "none", "required"] | str | NamedToolChoice | None = None
+    tool_execution: Literal["direct", "automation"] | str | None = None
+    """
+    Where this caller's tools run. `direct` (the default) is a caller running
+    its own tool loop: open tool calls are closed by the next submission,
+    and a `tool_result` for a closed call is refused with 409.
+
+    `automation` is for automation platforms such as n8n, where tools run in
+    a workflow execution and a second user message can arrive while one is
+    still running. Open calls are protected for `wait_for_pending_tool_calls`
+    seconds (30 if unset). A `tool_result` that arrives after its call was
+    closed with an unknown outcome is not refused: it is stored as a prompt
+    part telling the model what the tool returned, and the turn answers it.
+    A result for a call that a real result already closed, or for an id
+    never issued, is still refused.
+    """
     tools: list[ToolDefinition] | None = None
     """
     Tools for this request alone, in the same shape a published bundle uses.
@@ -2620,6 +2781,7 @@ class CreateResponseRequest(BaseModel):
     org-global tool of the same name. They are charged against the context
     budget like any other tool, because the provider charges for them.
     """
+    trigger: Literal["regenerate", "edit"] | str | None = None
     user_metadata: UserMetadata | None = None
     """
     Arbitrary customer JSON, attached to every part this turn writes.
@@ -2819,6 +2981,8 @@ class ResponseBody(BaseModel):
         | WarningTranslationWarning6
         | WarningTranslationWarning7
         | WarningTranslationWarning8
+        | WarningTranslationWarning9
+        | WarningTranslationWarning10
     ]
     usage: Usage
 

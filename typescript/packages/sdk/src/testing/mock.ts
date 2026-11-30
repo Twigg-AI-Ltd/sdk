@@ -413,6 +413,23 @@ export class MockServer {
         "conflict",
         `idempotency key '${key}' was already used; it belongs to run ${used}`,
       );
+    // A rewind is validated before anything else, as the API refuses a stale id before any
+    // model call; the latest turn is deleted only once the new one goes ahead.
+    let cut: number | undefined;
+    if (request.trigger) {
+      const parts = this.chatParts(chatId);
+      const promptAt = parts.findLastIndex((part) => part.part.type === "prompt");
+      const targetAt = parts.findIndex((part) => part.id === request.message_id);
+      if (promptAt < 0 || targetAt < promptAt)
+        return error(
+          422,
+          "rewind_not_latest",
+          "only the most recent turn can be regenerated or edited",
+        );
+      if (request.trigger === "edit" && targetAt !== promptAt)
+        return error(422, "validation_error", "edit must name the latest turn's prompt");
+      cut = request.trigger === "edit" ? promptAt : promptAt + 1;
+    }
     const turn = this.turns.shift();
     if (!turn)
       return error(
@@ -420,6 +437,7 @@ export class MockServer {
         "not_mocked",
         "MockTwigg has no scripted turn left; queue one with respond()",
       );
+    if (cut !== undefined) this.chatParts(chatId).splice(cut);
 
     for (const part of request.input) {
       if (part.type === "prompt")
@@ -473,7 +491,7 @@ export class MockServer {
       if (open.kind === "text" && open.text)
         this.append(chatId, "assistant", { type: "message", text: open.text });
       if (open.kind === "reasoning" && open.text)
-        this.append(chatId, "assistant", { type: "reasoning", text: open.text });
+        this.append(chatId, "assistant", { type: "reasoning", text: open.text, redacted: false });
       if (open.kind === "refusal" && open.text)
         this.append(chatId, "assistant", { type: "message", text: "", refusal: open.text });
       if (open.kind === "tool_call")

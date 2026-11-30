@@ -260,7 +260,7 @@ export interface paths {
         put?: never;
         /**
          * Submit a turn and get the answer
-         * @description Submit a prompt or tool results. By default the answer streams as server-sent events: failures before the first byte use HTTP errors and later failures use the error event. With "stream": false the answer is one JSON object and every failure is an HTTP error; failures after the turn started carry details.run_id, and reusing an idempotency_key whose run finished, with the same input, returns that run's result with replayed: true. Dropping the connection does not cancel the turn. A chat already running a turn returns 409 chat_busy with Retry-After. A reused idempotency key otherwise returns 409 idempotency_key_reused with details.run_id. With wait_for_pending_tool_calls set, a submission that would close a recent unanswered tool call returns 409 tool_calls_pending with Retry-After.
+         * @description Submit a prompt or tool results. By default the answer streams as server-sent events: failures before the first byte use HTTP errors and later failures use the error event. With "stream": false the answer is one JSON object and every failure is an HTTP error; failures after the turn started carry details.run_id, and reusing an idempotency_key whose run finished, with the same input, returns that run's result with replayed: true. Dropping the connection does not cancel the turn. A chat already running a turn returns 409 chat_busy with Retry-After. A reused idempotency key otherwise returns 409 idempotency_key_reused with details.run_id. With wait_for_pending_tool_calls set, a submission that would close a recent unanswered tool call returns 409 tool_calls_pending with Retry-After. With tool_execution "automation", that window defaults to 30 seconds, and a tool_result for a call already closed with an unknown outcome is stored as a note and answered instead of refused.
          */
         post: operations["createResponse"];
         delete?: never;
@@ -1214,6 +1214,7 @@ export interface components {
              *     by what the balance can pay for.
              */
             max_tokens?: number | null;
+            message_id?: null | components["schemas"]["ChatPartId"];
             /**
              * @description The catalogue `name`, as `GET /api/v1/models` lists it — **not** the
              *     string the provider spells it with.
@@ -1227,6 +1228,7 @@ export interface components {
              */
             model: string;
             reasoning_effort?: null | components["schemas"]["ReasoningEffort"];
+            response_format?: null | components["schemas"]["ResponseFormat"];
             retry_of?: null | components["schemas"]["RunId"];
             /**
              * @description `true` (the default) streams the answer as server-sent events. `false`
@@ -1242,6 +1244,22 @@ export interface components {
              */
             stream?: boolean;
             system?: null | components["schemas"]["SystemPrompt"];
+            tool_choice?: null | components["schemas"]["ToolChoice"];
+            /**
+             * @description Where this caller's tools run. `direct` (the default) is a caller running
+             *     its own tool loop: open tool calls are closed by the next submission,
+             *     and a `tool_result` for a closed call is refused with 409.
+             *
+             *     `automation` is for automation platforms such as n8n, where tools run in
+             *     a workflow execution and a second user message can arrive while one is
+             *     still running. Open calls are protected for `wait_for_pending_tool_calls`
+             *     seconds (30 if unset). A `tool_result` that arrives after its call was
+             *     closed with an unknown outcome is not refused: it is stored as a prompt
+             *     part telling the model what the tool returned, and the turn answers it.
+             *     A result for a call that a real result already closed, or for an id
+             *     never issued, is still refused.
+             */
+            tool_execution?: components["schemas"]["ToolExecution"];
             /**
              * @description Tools for this request alone, in the same shape a published bundle uses.
              *
@@ -1250,6 +1268,7 @@ export interface components {
              *     budget like any other tool, because the provider charges for them.
              */
             tools?: components["schemas"]["ToolDefinition"][] | null;
+            trigger?: null | components["schemas"]["RewindTrigger"];
             /** @description Arbitrary customer JSON, attached to every part this turn writes. */
             user_metadata?: components["schemas"]["UserMetadata"];
             wait_for_pending_tool_calls?: null | components["schemas"]["PendingCallWindow"];
@@ -1525,10 +1544,17 @@ export interface components {
             type: "prompt";
         };
         /**
-         * @description Reasoning text exposed by the provider. Text may be empty when the
-         *     provider hides its reasoning. Replay signatures are not returned.
+         * @description Reasoning text exposed by the provider. Replay signatures are not
+         *     returned.
          */
         HistoryReasoning: {
+            /**
+             * @description `true` when the provider kept its reasoning hidden and returned only
+             *     an encrypted token. The part is still stored and replayed to the
+             *     model, which is why it appears here; a UI can skip it.
+             */
+            redacted: boolean;
+            /** @description Empty when the provider returned no readable reasoning. */
             text: string;
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -1630,10 +1656,17 @@ export interface components {
         };
         /** @description A tool the assistant called. */
         ImportToolCall: {
-            /** @description A JSON object, or a string holding one. */
+            /**
+             * @description A JSON object, or a string holding one. History returns it as a
+             *     string, so that form imports unchanged.
+             */
             arguments: Record<string, unknown>;
             /** Format: date-time */
             created_at?: string | null;
+            /**
+             * @description The tool's name. `tool_name` is accepted too, which is what history
+             *     returns, so a history `tool_call` part can be imported unchanged.
+             */
             name: string;
             tool_use_id: string;
             /**
@@ -1673,6 +1706,33 @@ export interface components {
         /** @description An instruction version with its body — what the editor loads. */
         InstructionResponse: components["schemas"]["ConfigVersionResponse"] & {
             body: string;
+        };
+        /** @description Answer with JSON matching a schema. The JSON arrives as the turn's ordinary text output. */
+        JsonSchemaResponseFormat: {
+            json_schema: components["schemas"]["JsonSchemaSpec"];
+            /**
+             * @description Always `"json_schema"`. (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            type: "json_schema";
+        };
+        JsonSchemaSpec: {
+            /** @description What the output is for. Passed to providers that accept it. */
+            description?: string | null;
+            /** @description 1 to 64 letters, digits, `_` or `-`. */
+            name: string;
+            /**
+             * @description A JSON Schema whose root has `"type": "object"`, at most 32 KB. Counted
+             *     against the context budget. Write it to the strictest provider you
+             *     target: `additionalProperties: false` on every object and every
+             *     property listed in `required` works everywhere.
+             */
+            schema: Record<string, unknown>;
+            /**
+             * @description Ask for strict schema adherence where the provider makes it optional
+             *     (OpenAI). Omit for the provider's default.
+             */
+            strict?: boolean | null;
         };
         /** @enum {string} */
         LlmErrorKind: "auth" | "rate_limited" | "overloaded" | "model_not_found" | "invalid_request" | "unknown";
@@ -1747,6 +1807,11 @@ export interface components {
         /** Format: uuid */
         ModelId: string;
         /**
+         * @description A catalogue model name, such as `gpt-6-luna`, or a catalogue model UUID.
+         * @example gpt-6-luna
+         */
+        ModelRef: string;
+        /**
          * @description The request named a router, and this is the model it chose. Always
          *     present on a routed turn, so the customer can see what ran and why.
          */
@@ -1771,6 +1836,13 @@ export interface components {
         };
         /** @description A signed monetary amount in the stated currency. Negative amounts debit a balance; positive amounts credit it. */
         Money: string;
+        /** @description Force the model to call this tool. */
+        NamedToolChoice: {
+            /** @description A tool among the request's `tools` or the namespace's saved tools. */
+            name: string;
+            /** @description Always `"tool"`. */
+            type: string;
+        };
         Namespace: string;
         /** @description Every namespace in use, ascending. */
         NamespacePage: {
@@ -1906,7 +1978,8 @@ export interface components {
          */
         PublishContextBudgetRequest: {
             budget: components["schemas"]["ContextBudget"];
-            model_ids?: components["schemas"]["ModelId"][];
+            /** @description Catalogue model names or catalogue UUIDs; the two may be mixed. */
+            model_ids?: components["schemas"]["ModelRef"][];
             namespace?: null | components["schemas"]["Namespace"];
         };
         /**
@@ -2141,6 +2214,8 @@ export interface components {
          *     The wrapper documents the framing; only its `data` is sent as the JSON payload.
          */
         ResponseEvent: components["schemas"]["RunEvent"] | components["schemas"]["ConfigWarningsEvent"] | components["schemas"]["TranslationWarningsEvent"] | components["schemas"]["CompactingEvent"] | components["schemas"]["BlockStartEvent"] | components["schemas"]["DeltaEvent"] | components["schemas"]["BlockStopEvent"] | components["schemas"]["DoneEvent"] | components["schemas"]["ErrorEvent"];
+        /** @description The shape the answer must take. {"type": "json_schema", "json_schema": {...}} constrains the answer to JSON matching the schema, using the provider's native structured outputs; the JSON arrives as ordinary text. A model without structured outputs answers in free text and the run carries a structured_output_unsupported warning. Applies to this turn only and is not stored. */
+        ResponseFormat: components["schemas"]["TextResponseFormat"] | components["schemas"]["JsonSchemaResponseFormat"];
         /**
          * @description Reasoning text the provider exposed. May be empty when the provider
          *     hides its reasoning.
@@ -2272,6 +2347,15 @@ export interface components {
              */
             kind: "retry";
         };
+        /**
+         * @description `regenerate` answers the last prompt again; `edit` replaces it.
+         *
+         *     Both are **destructive** and reach only the latest turn: the last prompt
+         *     and everything after it, which compaction never summarises. What they
+         *     replace is deleted, not hidden.
+         * @enum {string}
+         */
+        RewindTrigger: "regenerate" | "edit";
         /**
          * @description How a routed turn's model was decided. Reported to the customer, so a
          *     fallback is never silent.
@@ -2424,6 +2508,19 @@ export interface components {
         };
         /** @enum {string} */
         StopReason: "end_turn" | "max_tokens" | "tool_use" | "stop_sequence" | "refusal" | "aborted";
+        /**
+         * @description A `json_schema` response format was dropped because this model has no
+         *     structured outputs. The answer is free text; ask for JSON in the prompt
+         *     and validate it, or pick a model that supports the feature.
+         */
+        StructuredOutputUnsupportedWarning: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "structured_output_unsupported";
+            model: string;
+        };
         /** @description An inline attachment. Supply standard base64 bytes without a data-URI prefix and the matching MIME type. Model-specific format, byte and count limits apply. */
         SubmittedMedia: {
             /**
@@ -2519,6 +2616,14 @@ export interface components {
             kind: "text";
             text: string;
         };
+        /** @description Free text, the default. */
+        TextResponseFormat: {
+            /**
+             * @description Always `"text"`. (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            type: "text";
+        };
         /** @description Truncation policies for older user prompts and assistant messages. The current exchange and configured anchor remain protected. */
         TextRules: {
             /**
@@ -2553,6 +2658,22 @@ export interface components {
             tool_name: components["schemas"]["ToolName"];
             tool_use_id: components["schemas"]["ToolUseId"];
         };
+        /** @description Whether the model may, must or must not call a tool on this turn. "auto" (the default) lets the model decide; "none" forbids tool calls; "required" forces at least one; {"type": "tool", "name": ...} forces that tool, which must be among the request's tools or the namespace's saved tools. Applies to this turn only and is not stored. */
+        ToolChoice: ("auto" | "none" | "required") | components["schemas"]["NamedToolChoice"];
+        /**
+         * @description A forced `tool_choice` (`required` or a named tool) was sent as `auto`,
+         *     because this model, or this model with reasoning on, cannot be forced to
+         *     call a tool. The model may still call one; it is no longer obliged to.
+         */
+        ToolChoiceDowngradedWarning: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "tool_choice_downgraded";
+            model: string;
+            requested: string;
+        };
         /** @description A named tool with a description and JSON Schema parameters. Parameters must be a valid schema describing an object; external schema references are not supported. */
         ToolDefinition: {
             description?: string | null;
@@ -2569,6 +2690,8 @@ export interface components {
              */
             strict?: boolean | null;
         };
+        /** @enum {string} */
+        ToolExecution: "direct" | "automation";
         /**
          * @description A tool definition carried a field the target provider has no equivalent
          *     for (Google has no `strict`; only Anthropic has document `title` /
@@ -2658,7 +2781,7 @@ export interface components {
             result?: components["schemas"]["Truncation"];
         };
         ToolUseId: string;
-        TranslationWarning: components["schemas"]["MediaLimitExceededWarning"] | components["schemas"]["MediaUnsupportedWarning"] | components["schemas"]["ReasoningNotSupportedWarning"] | components["schemas"]["ReasoningCannotBeDisabledWarning"] | components["schemas"]["ReasoningEffortClampedWarning"] | components["schemas"]["ToolFieldDroppedWarning"] | components["schemas"]["ForeignArtifactsStrippedWarning"];
+        TranslationWarning: components["schemas"]["MediaLimitExceededWarning"] | components["schemas"]["MediaUnsupportedWarning"] | components["schemas"]["ReasoningNotSupportedWarning"] | components["schemas"]["ReasoningCannotBeDisabledWarning"] | components["schemas"]["ReasoningEffortClampedWarning"] | components["schemas"]["ToolFieldDroppedWarning"] | components["schemas"]["ForeignArtifactsStrippedWarning"] | components["schemas"]["ToolChoiceDowngradedWarning"] | components["schemas"]["StructuredOutputUnsupportedWarning"];
         /** @description Model compatibility warnings before content starts. */
         TranslationWarningsEvent: {
             data: components["schemas"]["TranslationWarningsEventData"];
@@ -2858,7 +2981,7 @@ export interface components {
         Warning_ConfigWarning: (components["schemas"]["ToolShadowedWarning"] | components["schemas"]["GlobalInstructionReplacedWarning"] | components["schemas"]["GlobalToolsReplacedWarning"] | components["schemas"]["RetentionPolicyOverriddenWarning"] | components["schemas"]["ContextBudgetResolvedAtWarning"] | components["schemas"]["HistoryDroppedWarning"] | components["schemas"]["ProviderKeyPausedWarning"] | components["schemas"]["ProviderKeyFellThroughWarning"] | components["schemas"]["ModelRoutedWarning"]) & {
             message: string;
         };
-        Warning_TranslationWarning: (components["schemas"]["MediaLimitExceededWarning"] | components["schemas"]["MediaUnsupportedWarning"] | components["schemas"]["ReasoningNotSupportedWarning"] | components["schemas"]["ReasoningCannotBeDisabledWarning"] | components["schemas"]["ReasoningEffortClampedWarning"] | components["schemas"]["ToolFieldDroppedWarning"] | components["schemas"]["ForeignArtifactsStrippedWarning"]) & {
+        Warning_TranslationWarning: (components["schemas"]["MediaLimitExceededWarning"] | components["schemas"]["MediaUnsupportedWarning"] | components["schemas"]["ReasoningNotSupportedWarning"] | components["schemas"]["ReasoningCannotBeDisabledWarning"] | components["schemas"]["ReasoningEffortClampedWarning"] | components["schemas"]["ToolFieldDroppedWarning"] | components["schemas"]["ForeignArtifactsStrippedWarning"] | components["schemas"]["ToolChoiceDowngradedWarning"] | components["schemas"]["StructuredOutputUnsupportedWarning"]) & {
             message: string;
         };
     };
@@ -4762,7 +4885,8 @@ export interface operations {
         parameters: {
             query?: {
                 namespace?: components["schemas"]["Namespace"];
-                model?: components["schemas"]["ModelId"];
+                /** @description The catalogue model name (`gpt-6-luna`) or its catalogue UUID. */
+                model?: components["schemas"]["ModelRef"];
             };
             header?: never;
             path?: never;
@@ -4840,7 +4964,8 @@ export interface operations {
         parameters: {
             query?: {
                 namespace?: components["schemas"]["Namespace"];
-                model?: components["schemas"]["ModelId"];
+                /** @description The catalogue model name (`gpt-6-luna`) or its catalogue UUID. */
+                model?: components["schemas"]["ModelRef"];
             };
             header?: never;
             path?: never;
@@ -5609,7 +5734,8 @@ export interface operations {
         parameters: {
             query?: {
                 namespace?: components["schemas"]["Namespace"];
-                model?: components["schemas"]["ModelId"];
+                /** @description The catalogue model name (`gpt-6-luna`) or its catalogue UUID. */
+                model?: components["schemas"]["ModelRef"];
             };
             header?: never;
             path?: never;

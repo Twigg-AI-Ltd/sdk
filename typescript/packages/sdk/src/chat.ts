@@ -25,11 +25,22 @@ import type {
   UpdateChatRequest,
 } from "./types.js";
 
-/** Request fields a chat handle fills in when a call leaves them out. */
-export type ChatDefaults = Partial<Omit<ResponseRequest, "input" | "idempotency_key" | "retry_of">>;
+/**
+ * Request fields a chat handle fills in when a call leaves them out. Fields that name one
+ * specific turn (`retry_of`, `trigger`, `message_id`) cannot be defaults.
+ */
+export type ChatDefaults = Partial<
+  Omit<ResponseRequest, "input" | "idempotency_key" | "retry_of" | "trigger" | "message_id">
+>;
 
 /** Per-call request fields plus stream options. */
 export type SendOptions = Partial<Omit<ResponseRequest, "input">> & StreamOptions;
+
+/** Options for `regenerate` and `edit`: a turn's fields, minus the ones they set themselves. */
+export type RewindOptions = Partial<
+  Omit<ResponseRequest, "input" | "retry_of" | "trigger" | "message_id">
+> &
+  StreamOptions;
 export type ChatToolOptions = Partial<Omit<RunToolsRequest, "input">> & StreamOptions;
 
 const STREAM_OPTIONS = [
@@ -88,6 +99,60 @@ abstract class ChatHandle {
       { ...this.defaults, ...request, input: [], retry_of: runId } as ResponseRequest,
       streamOptions,
     );
+  }
+
+  /**
+   * Answer the chat's last prompt again. Everything after the prompt is deleted from history
+   * and replaced by the new answer. `messageId` is a part from the latest turn, as `history()`
+   * returns it: the last prompt (see `lastPrompt()`) or any part after it. An id from an older
+   * turn is refused with 422 `rewind_not_latest`, which also guards against a stale view of the
+   * chat.
+   */
+  regenerate(messageId: string, options: RewindOptions = {}): ResponseStream {
+    const [request, streamOptions] = split(options);
+    return this.responses.createAt(
+      this.ref,
+      {
+        ...this.defaults,
+        ...request,
+        input: [],
+        trigger: "regenerate",
+        message_id: messageId,
+      } as ResponseRequest,
+      streamOptions,
+    );
+  }
+
+  /**
+   * Replace the chat's last prompt with `input` and answer it. The old prompt and everything
+   * after it are deleted from history. `messageId` must be the last prompt's id (see
+   * `lastPrompt()`); an older one is refused with 422 `rewind_not_latest`.
+   */
+  edit(messageId: string, input: MessageInput, options: RewindOptions = {}): ResponseStream {
+    const [request, streamOptions] = split(options);
+    return this.responses.createAt(
+      this.ref,
+      {
+        ...this.defaults,
+        ...request,
+        input: toParts(input),
+        trigger: "edit",
+        message_id: messageId,
+      } as ResponseRequest,
+      streamOptions,
+    );
+  }
+
+  /**
+   * The chat's last prompt, read from history, or `undefined` for a chat never prompted. Its id
+   * is what `regenerate` and `edit` take.
+   */
+  async lastPrompt(options?: RequestOptions): Promise<HistoryPart | undefined> {
+    // Walking back from the newest page yields parts newest first.
+    for await (const part of this.chats.historyAt(this.ref, { limit: 50 }, options)) {
+      if (part.part.type === "prompt") return part;
+    }
+    return undefined;
   }
 
   history(query?: HistoryQuery, options?: RequestOptions): PagePromise<HistoryPart, HistoryPage> {

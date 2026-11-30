@@ -152,6 +152,21 @@ await chat.send({ type: "prompt", text, client_data: { messageId: "m-7" } });
 const page = await chat.history({ include_client_data: true }); // part.client_data
 ```
 
+## Regenerating and editing
+
+```ts
+const prompt = await chat.lastPrompt();
+const again = await chat.regenerate(prompt.id).final(); // answer the last prompt again
+const edited = await chat.edit(prompt.id, "Make it shorter").final(); // replace it
+```
+
+Both rewind the chat's latest turn and are destructive: `regenerate` deletes everything after the
+last prompt, and `edit` deletes the prompt as well, before the new answer is written. Only the
+latest turn can be rewound. The id is a part from that turn as `history()` returns it, which
+`lastPrompt()` finds; an id from an older turn is refused with 422 `rewind_not_latest`, which
+also catches a client whose view of the chat is out of date. `runTools` takes `trigger` and
+`message_id` too, and rewinds once before its first turn.
+
 ## Streaming
 
 ```ts
@@ -237,6 +252,42 @@ repeats until the model answers without calling more.
   called a tool you have no handler for (the calls are on `result.pendingToolCalls`).
 - `idempotencyKey: "job-7"` makes a restarted loop recover turns that already ran. Turns are
   submitted as `job-7-0`, `job-7-1`, ...; keys may use letters, digits and `-._~`.
+- `tool_choice` (`"auto"`, `"none"`, `"required"` or `{ type: "tool", name }`) applies to the
+  loop's first turn only; later turns are the model's choice, or a forced call would never end.
+
+### Forcing tools and structured output
+
+```ts
+await chat.send("What's the weather in Leeds?", {
+  tools: [weather],
+  tool_choice: { type: "tool", name: "weather" }, // or "required", "none"
+});
+
+const result = await chat.send("Invent a person", {
+  response_format: {
+    type: "json_schema",
+    json_schema: {
+      name: "person",
+      schema: {
+        type: "object",
+        properties: { name: { type: "string" }, age: { type: "integer" } },
+        required: ["name", "age"],
+        additionalProperties: false,
+      },
+    },
+  },
+});
+const person = JSON.parse(result.text);
+```
+
+`response_format` uses each provider's native structured outputs, and the JSON is the turn's
+ordinary text, streamed as text deltas. Reasoning models think before they answer, so leave
+`max_tokens` room for both. Neither field is stored: send them with each turn they apply to. In a
+tool loop, `response_format` goes with every turn, so the final answer follows it.
+
+A model that cannot honour one says so in `result.warnings` instead of failing:
+`tool_choice_downgraded` (Claude models cannot be forced; the turn ran as `auto`) or
+`structured_output_unsupported` (the answer is free text).
 
 ## Attachments
 

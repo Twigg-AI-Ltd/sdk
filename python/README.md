@@ -167,6 +167,21 @@ chat.send({"type": "prompt", "text": text, "client_data": {"message_id": "m-7"}}
 page = chat.history(include_client_data=True)  # part.client_data
 ```
 
+## Regenerating and editing
+
+```python
+prompt = chat.last_prompt()
+again = chat.regenerate(prompt.id).final()  # answer the last prompt again
+edited = chat.edit(prompt.id, "Make it shorter").final()  # replace it
+```
+
+Both rewind the chat's latest turn and are destructive: `regenerate` deletes everything after the
+last prompt, and `edit` deletes the prompt as well, before the new answer is written. Only the
+latest turn can be rewound. The id is a part from that turn as `history()` returns it, which
+`last_prompt()` finds; an id from an older turn is refused with 422 `rewind_not_latest`, which
+also catches a client whose view of the chat is out of date. `run_tools` takes `trigger` and
+`message_id` too, and rewinds once before its first turn.
+
 ## Streaming
 
 ```python
@@ -218,7 +233,43 @@ to the namespace. `idempotency_key="job-7"` makes a restarted loop recover turns
 ran; turns are submitted as `job-7-0`, `job-7-1`, ..., and keys may use letters, digits and
 `-._~`. On `AsyncTwigg` a turn's tools run concurrently: `async def` tools on the event
 loop, plain `def` tools in worker threads so they never block it. With `on_tool_error="throw"`,
-the first failure cancels the tools still running beside it.
+the first failure cancels the tools still running beside it. `tool_choice` applies to the
+loop's first turn only; later turns are the model's choice, or a forced call would never end.
+
+### Forcing tools and structured output
+
+```python
+chat.send(
+    "What's the weather in Leeds?", tools=[weather], tool_choice={"type": "tool", "name": "weather"}
+)
+
+result = chat.send(
+    "Invent a person",
+    response_format={
+        "type": "json_schema",
+        "json_schema": {
+            "name": "person",
+            "schema": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}, "age": {"type": "integer"}},
+                "required": ["name", "age"],
+                "additionalProperties": False,
+            },
+        },
+    },
+)
+person = json.loads(result.text)
+```
+
+`tool_choice` is `"auto"`, `"none"`, `"required"` or `{"type": "tool", "name": ...}`.
+`response_format` uses each provider's native structured outputs, and the JSON is the turn's
+ordinary text, streamed as text deltas. Reasoning models think before they answer, so leave
+`max_tokens` room for both. Neither field is stored: send them with each turn they apply to. In a
+tool loop, `response_format` goes with every turn, so the final answer follows it.
+
+A model that cannot honour one says so in `result.warnings` instead of failing:
+`tool_choice_downgraded` (Claude models cannot be forced; the turn ran as `auto`) or
+`structured_output_unsupported` (the answer is free text).
 
 ## Listing
 

@@ -13,6 +13,7 @@ from .._generated.models import (
     ChatCreated,
     ChatSummary,
     HistoryPart,
+    HistoryPrompt,
     ImportChatResponse,
     ImportSkippedResponse,
     RunSummary,
@@ -60,7 +61,10 @@ class _AsyncChatHandle:
 
     def run_tools(self, input: MessageInput, **fields: Unpack[ToolLoopFields]) -> AsyncToolRunner:
         """Send a message and run the tool loop until the model stops calling tools."""
-        request: dict[str, Any] = {**pick(self.defaults, ToolLoopFields), **fields}
+        defaults = pick(self.defaults, ToolLoopFields)
+        for one_turn in ("trigger", "message_id"):
+            defaults.pop(one_turn, None)
+        request: dict[str, Any] = {**defaults, **fields}
         return self._responses._run_tools(
             self._ref, input=to_parts(input), chat=self._create, **request
         )
@@ -69,6 +73,48 @@ class _AsyncChatHandle:
         """Retry the latest failed run without adding input."""
         request: dict[str, Any] = {**pick(self.defaults, RetryFields), **fields}
         return self._responses._stream(self._ref, input=[], retry_of=run_id, **request)
+
+    def regenerate(self, message_id: Id, **fields: Unpack[TurnFields]) -> AsyncResponseStream:
+        """Answer the chat's last prompt again. Everything after the prompt is deleted from
+        history and replaced by the new answer. `message_id` is a part from the latest turn, as
+        `history()` returns it: the last prompt (see `last_prompt()`) or any part after it. An
+        older id is refused with 422 `rewind_not_latest`, which also guards against a stale view
+        of the chat."""
+        request: dict[str, Any] = {**pick(self.defaults, TurnFields), **fields}
+        return self._responses._stream(
+            self._ref,
+            input=[],
+            chat=self._create,
+            trigger="regenerate",
+            message_id=message_id,
+            **request,
+        )
+
+    def edit(
+        self, message_id: Id, input: MessageInput, **fields: Unpack[TurnFields]
+    ) -> AsyncResponseStream:
+        """Replace the chat's last prompt with `input` and answer it. The old prompt and
+        everything after it are deleted from history. `message_id` must be the last prompt's id
+        (see `last_prompt()`); an older one is refused with 422 `rewind_not_latest`."""
+        request: dict[str, Any] = {**pick(self.defaults, TurnFields), **fields}
+        return self._responses._stream(
+            self._ref,
+            input=to_parts(input),
+            chat=self._create,
+            trigger="edit",
+            message_id=message_id,
+            **request,
+        )
+
+    async def last_prompt(self, *, options: RequestOptions | None = None) -> HistoryPart | None:
+        """The chat's last prompt, read from history, or None for a chat never prompted. Its id
+        is what `regenerate` and `edit` take."""
+        # Walking back from the newest page yields parts newest first.
+        page = await self._chats._history_at(self._ref, {"limit": 50}, options)
+        async for part in page:
+            if isinstance(part.part, HistoryPrompt):
+                return part
+        return None
 
     async def history(
         self,
