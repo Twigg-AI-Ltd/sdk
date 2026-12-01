@@ -17,7 +17,7 @@ first = chat.run_tools("Delete notes.txt, please.", tools=[delete_file]).final()
 print("stop reason:", first.stop_reason)  # awaiting_approval
 
 # In an app this is where the user clicks Approve or Deny, possibly much later.
-approvals = []
+approvals: list[ToolApproval] = []
 for call in first.approval_requests:
     print(f"  asks to run {call.name}({call.input})")
     approvals.append(ToolApproval(call.id, approved=True))
