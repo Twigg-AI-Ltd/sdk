@@ -33,6 +33,7 @@ export {
 } from "./streaming/result.js";
 export {
   type RunToolsRequest,
+  type ToolApproval,
   type ToolHandler,
   type ToolRunEvent,
   ToolRunner,

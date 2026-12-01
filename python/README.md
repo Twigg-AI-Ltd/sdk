@@ -235,6 +235,58 @@ ran; turns are submitted as `job-7-0`, `job-7-1`, ..., and keys may use letters,
 loop, plain `def` tools in worker threads so they never block it. With `on_tool_error="throw"`,
 the first failure cancels the tools still running beside it. `tool_choice` applies to the
 loop's first turn only; later turns are the model's choice, or a forced call would never end.
+`stop_reason` is the model's, or `max_iterations`, `unhandled_tool_calls` (calls on
+`result.pending_tool_calls`) or `awaiting_approval`.
+
+### Approvals
+
+```python
+from twigg import ToolApproval, tool
+
+
+@tool(needs_approval=True)  # or a function of the validated input and context
+def delete_file(path: str) -> None:
+    """Delete a file."""
+    os.remove(path)
+
+
+first = chat.run_tools("Clean up the build folder", tools=[delete_file]).final()
+if first.stop_reason == "awaiting_approval":
+    # Ask a person, as long as it takes. Nothing needs to stay in memory meanwhile.
+    approvals = [ToolApproval(call.id, approved=True) for call in first.approval_requests]
+    chat.run_tools([], tools=[delete_file], approvals=approvals).final()
+```
+
+A step with any call needing approval runs none of its calls: the loop stops with
+`awaiting_approval`, lists the calls on `approval_requests` and emits an `ApprovalRequested`
+event. Running the rest first would send their results and start the next turn before anyone
+decided.
+
+Resuming with `approvals` reads the chat's pending calls and answers each one before the first
+turn: an approved call runs with the arguments the model sent, a denied one goes back to the model
+as an error with your `reason`, and a call that needs no approval runs as usual. A decision for a
+call the chat is not waiting on raises `TypeError`, as does a pending call left without one.
+Arguments that fail validation are not asked about; they go back to the model as an error.
+
+### Client-side tools
+
+A `Tool` without a function is one the caller answers itself: a browser action, or a question to
+the user. The model sees the definition; when it calls the tool the loop stops with
+`unhandled_tool_calls`. Answer each call with a `tool_result` part and run the loop again:
+
+```python
+schema = {"type": "object", "properties": {"question": {"type": "string"}}}
+ask_user = Tool("ask_user", input_schema=schema)
+
+answers = [
+    {"type": "tool_result", "tool_use_id": c.id, "tool_name": c.name, "text": "Friday at 8pm"}
+    for c in chat.pending_tool_calls()  # also on result.pending_tool_calls
+]
+chat.run_tools(answers, tools=[ask_user]).final()
+```
+
+`chat.pending_tool_calls()` reads the open calls from history (calls since the last prompt with
+no result yet), so a server that keeps nothing between requests can still answer them.
 
 ### Forcing tools and structured output
 
@@ -347,6 +399,7 @@ twigg.models.list(options=RequestOptions(timeout=5))
 from twigg import media
 
 chat.send(["What is wrong with this chart?", media.from_file("chart.png")])
+upload = media.from_data_url(browser_data_url, "photo.png")  # a browser upload
 model = next(m for m in twigg.models.list() if m.name == "claude-opus-5")
 problems = media.check(model, [media.from_file("scan.pdf")])
 ```

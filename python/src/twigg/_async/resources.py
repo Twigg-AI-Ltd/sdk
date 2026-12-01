@@ -29,6 +29,9 @@ from .._generated.models import (
     Discovery,
     HistoryPageResponse,
     HistoryPart,
+    HistoryPrompt,
+    HistoryToolCall,
+    HistoryToolResult,
     ImportChatResponse,
     ImportSkippedResponse,
     InstructionResponse,
@@ -46,6 +49,7 @@ from .._generated.models import (
 from .._shared.options import TurnFields
 from .._shared.recovery import is_finished
 from .._shared.request import ApiRequest, RequestOptions, compact, dump, segment
+from .._shared.result import ToolCall, parse_input
 from ..errors import APITimeoutError, invalid_response
 from .pagination import AsyncHistoryPage, AsyncPage
 from .transport import AsyncTransport
@@ -431,6 +435,29 @@ class AsyncChats(AsyncResource):
         return await _by_id(
             lambda q: self._get(path, q, options), lambda d: _parse(RunPage, d), query
         )
+
+    async def _pending_tool_calls_at(
+        self, chat: ChatRef, options: RequestOptions | None
+    ) -> list[ToolCall]:
+        """Tool calls the chat is waiting on: those since the last prompt with no `tool_result`
+        yet, oldest first, read from history. A new prompt closes open calls, so nothing before
+        it can be pending."""
+        answered: set[str] = set()
+        pending: list[ToolCall] = []
+        # Walking back from the newest page yields parts newest first, so results come before
+        # the calls they answer.
+        page = await self._history_at(chat, {"limit": 50}, options)
+        async for item in page:
+            body = item.part
+            if isinstance(body, HistoryPrompt):
+                break
+            if isinstance(body, HistoryToolResult):
+                answered.add(str(body.tool_use_id))
+            elif isinstance(body, HistoryToolCall) and str(body.tool_use_id) not in answered:
+                call = ToolCall(str(body.tool_use_id), body.tool_name, None, body.arguments)
+                parse_input(call)
+                pending.insert(0, call)
+        return pending
 
     async def _delete_at(self, chat: ChatRef, options: RequestOptions | None) -> None:
         await self._delete(chat_path(chat), None, options)

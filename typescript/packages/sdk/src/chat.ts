@@ -5,7 +5,7 @@ import { type MessageInput, toParts } from "./input.js";
 import type { ChatRef, Chats, HistoryPage } from "./resources/chats.js";
 import type { ExternalResponseRequest, ResponseRequest, Responses } from "./resources/responses.js";
 import type { ResponseStream, StreamOptions } from "./streaming/response-stream.js";
-import type { ResponseResult } from "./streaming/result.js";
+import type { ResponseResult, ToolCall } from "./streaming/result.js";
 import { type RunToolsRequest, ToolRunner } from "./tools/runner.js";
 import type {
   AbortAccepted,
@@ -145,14 +145,24 @@ abstract class ChatHandle {
 
   /**
    * The chat's last prompt, read from history, or `undefined` for a chat never prompted. Its id
-   * is what `regenerate` and `edit` take.
+   * is what `regenerate` and `edit` take; its `client_data` is what it was sent with.
    */
   async lastPrompt(options?: RequestOptions): Promise<HistoryPart | undefined> {
     // Walking back from the newest page yields parts newest first.
-    for await (const part of this.chats.historyAt(this.ref, { limit: 50 }, options)) {
+    const query = { limit: 50, include_client_data: true };
+    for await (const part of this.chats.historyAt(this.ref, query, options)) {
       if (part.part.type === "prompt") return part;
     }
     return undefined;
+  }
+
+  /**
+   * Tool calls the chat is waiting on, oldest first: calls since the last prompt with no
+   * `tool_result` yet, such as client-side tools or calls awaiting approval. Answer them with
+   * `tool_result` parts, or resume a tool loop with `runTools(..., { approvals })`.
+   */
+  pendingToolCalls(options?: RequestOptions): Promise<ToolCall[]> {
+    return this.chats.pendingToolCallsAt(this.ref, options);
   }
 
   history(query?: HistoryQuery, options?: RequestOptions): PagePromise<HistoryPart, HistoryPage> {

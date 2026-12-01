@@ -249,11 +249,62 @@ repeats until the model answers without calling more.
 - Return a string, any JSON value, or a `ToolResult` for media, error flags and trust levels.
 - Tools already published to the namespace run through `handlers: { name: fn }`.
 - `stopReason` is the model's, or `max_iterations`, or `unhandled_tool_calls` when the model
-  called a tool you have no handler for (the calls are on `result.pendingToolCalls`).
+  called a tool you have no handler for (the calls are on `result.pendingToolCalls`), or
+  `awaiting_approval` (see below).
 - `idempotencyKey: "job-7"` makes a restarted loop recover turns that already ran. Turns are
   submitted as `job-7-0`, `job-7-1`, ...; keys may use letters, digits and `-._~`.
 - `tool_choice` (`"auto"`, `"none"`, `"required"` or `{ type: "tool", name }`) applies to the
   loop's first turn only; later turns are the model's choice, or a forced call would never end.
+
+### Approvals
+
+```ts
+const deleteFile = tool({
+  name: "delete_file",
+  input: z.object({ path: z.string() }),
+  needsApproval: true, // or ({ path }, context) => path.startsWith("/etc")
+  run: ({ path }) => fs.rm(path),
+});
+
+const first = await chat.runTools("Clean up the build folder", { tools: [deleteFile] }).final();
+if (first.stopReason === "awaiting_approval") {
+  // Ask a person, as long as it takes. Nothing needs to stay in memory meanwhile.
+  const approvals = first.approvalRequests.map((call) => ({ toolUseId: call.id, approved: true }));
+  await chat.runTools([], { tools: [deleteFile], approvals }).final();
+}
+```
+
+A step with any call needing approval runs none of its calls: the loop stops with
+`awaiting_approval`, lists the calls on `approvalRequests` and emits an `approval_request` event.
+Running the rest first would send their results and start the next turn before anyone decided.
+
+Resuming with `approvals` reads the chat's pending calls and answers each one before the first
+turn: an approved call runs with the arguments the model sent, a denied one goes back to the model
+as an error with your `reason`, and a call that needs no approval runs as usual. A decision for a
+call the chat is not waiting on throws, as does a pending call left without one. Arguments that
+fail validation are not asked about; they go back to the model as an error.
+
+### Client-side tools
+
+Leave out `run` for a tool the caller answers itself: a browser action, or a question to the user.
+The model sees the definition; when it calls the tool the loop stops with `unhandled_tool_calls`.
+Answer each call with a `tool_result` part and run the loop again:
+
+```ts
+const askUser = tool({ name: "ask_user", input: z.object({ question: z.string() }) });
+
+const pending = await chat.pendingToolCalls(); // also on result.pendingToolCalls
+const answers = pending.map((call) => ({
+  type: "tool_result",
+  tool_use_id: call.id,
+  tool_name: call.name,
+  text: "Friday at 8pm",
+}));
+await chat.runTools(answers, { tools: [askUser] }).final();
+```
+
+`chat.pendingToolCalls()` reads the open calls from history (calls since the last prompt with no
+result yet), so a server that keeps nothing between requests can still answer them.
 
 ### Forcing tools and structured output
 
@@ -297,7 +348,8 @@ import { media } from "@twigg/sdk";
 await chat.send(["What is wrong with this chart?", await media.fromFile("chart.png")]);
 ```
 
-`media.fromBytes`, `fromBase64` and `fromUrl` cover the other sources. `media.check(model, items)`
+`media.fromBytes`, `fromBase64`, `fromDataUrl` (a browser upload) and `fromUrl` cover the other
+sources. `media.check(model, items)`
 lists what a model would reject, using the limits from `twigg.models.list()`.
 
 ## Namespaces

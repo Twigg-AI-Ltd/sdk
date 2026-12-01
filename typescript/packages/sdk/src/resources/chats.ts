@@ -3,6 +3,7 @@ import { DirectionalPage } from "../core/directional-page.js";
 import { PagePromise } from "../core/pagination.js";
 import { Resource } from "../core/resource.js";
 import { path, type RequestOptions } from "../core/transport.js";
+import { parseInput, type ToolCall } from "../streaming/result.js";
 import type {
   ChatCreated,
   ChatId,
@@ -294,6 +295,33 @@ export class Chats extends Resource {
         options,
       ),
     );
+  }
+
+  /**
+   * @internal Tool calls the chat is waiting on: those since the last prompt with no
+   * `tool_result` yet, oldest first, read from history. A new prompt closes open calls, so
+   * nothing before it can be pending.
+   */
+  async pendingToolCallsAt(chat: ChatRef, options?: RequestOptions): Promise<ToolCall[]> {
+    const answered = new Set<string>();
+    const pending: ToolCall[] = [];
+    // Walking back from the newest page yields parts newest first, so results come before the
+    // calls they answer.
+    for await (const { part } of this.historyAt(chat, { limit: 50 }, options)) {
+      if (part.type === "prompt") break;
+      if (part.type === "tool_result") answered.add(part.tool_use_id);
+      else if (part.type === "tool_call" && !answered.has(part.tool_use_id)) {
+        const call: ToolCall = {
+          id: part.tool_use_id,
+          name: part.tool_name,
+          input: undefined,
+          rawInput: part.arguments,
+        };
+        parseInput(call);
+        pending.unshift(call);
+      }
+    }
+    return pending;
   }
 
   /** @internal */

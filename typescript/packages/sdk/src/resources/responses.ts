@@ -56,6 +56,11 @@ export class Responses extends Resource {
     super(transport);
   }
 
+  /** @internal The chats resource, for the tool runner's history reads. */
+  get chats(): Chats {
+    return this.deps.chats;
+  }
+
   /**
    * Submit a prompt or tool results and stream the model's answer. Nothing is sent until the
    * stream is iterated, awaited with `final()`, or asked for its `runId`.

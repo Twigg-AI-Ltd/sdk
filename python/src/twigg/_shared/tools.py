@@ -42,23 +42,41 @@ class ToolResult:
     trust: TrustLevel | None = None
 
 
+#: Whether a call needs approval: `True`, or a function of the validated input (and, if it takes
+#: a second argument, the call's context). May be async. The input is the pydantic model for a
+#: `@tool` function, and the parsed JSON for a `Tool` with `input_schema`.
+NeedsApproval = bool | Callable[[Any], Any] | Callable[[Any, ToolContext], Any]
+
+
 class Tool:
-    """A tool the model can call: its definition, input validation, and the function to run."""
+    """A tool the model can call: its definition, input validation, and the function to run.
+
+    Without `fn` it is a client-side tool, one the caller answers itself (a browser action, a
+    question to the user): the loop stops with `unhandled_tool_calls` and the call is on
+    `result.pending_tool_calls`. With `needs_approval`, a step with a call needing approval runs
+    none of its calls: the loop stops with `awaiting_approval` and the calls on
+    `approval_requests`. Resume with `run_tools(..., approvals=...)`."""
 
     def __init__(
         self,
         name: str,
-        fn: Callable[..., Any],
+        fn: Callable[..., Any] | None = None,
         *,
         input_schema: Mapping[str, Any] | None = None,
         input_model: type[BaseModel] | None = None,
         description: str | None = None,
         strict: bool | None = None,
+        needs_approval: NeedsApproval = False,
     ) -> None:
         if input_schema is None and input_model is None:
             raise TypeError(f"Tool {name}: pass input_schema or input_model")
         self.name = name
         self._fn = fn
+        self._needs_approval = needs_approval
+        # A check may take the input alone, or the input and the call's context.
+        self._approval_takes_context = (
+            callable(needs_approval) and _positional_count(needs_approval) >= 2
+        )
         self._model = input_model
         self._spread = False
         self._context_param: str | None = None
@@ -74,7 +92,26 @@ class Tool:
         self.definition = definition
         #: Whether the function is `async def`. Plain functions run in a worker thread on the
         #: async client, so they cannot block its event loop.
-        self.is_async = inspect.iscoroutinefunction(fn)
+        self.is_async = fn is not None and inspect.iscoroutinefunction(fn)
+
+    @property
+    def runnable(self) -> bool:
+        """False for a client-side tool, which has no function to run."""
+        return self._fn is not None
+
+    @property
+    def asks_approval(self) -> bool:
+        """Whether any call of this tool may need approval."""
+        return self._needs_approval is not False
+
+    def needs_approval(self, value: Any, context: ToolContext) -> Any:
+        """Whether this call needs approval, for validated input. May return an awaitable."""
+        check = self._needs_approval
+        if callable(check):
+            if self._approval_takes_context:
+                return typing.cast("Callable[[Any, ToolContext], Any]", check)(value, context)
+            return typing.cast("Callable[[Any], Any]", check)(value)
+        return bool(self._needs_approval)
 
     def parse(self, value: Any) -> tuple[Literal[True], Any] | tuple[Literal[False], str]:
         """Validate the model's arguments: `(True, value)` or `(False, message)`."""
@@ -92,6 +129,8 @@ class Tool:
 
     def call(self, value: Any, context: ToolContext) -> Any:
         """Run the function on validated input. Returns an awaitable for an async function."""
+        if self._fn is None:
+            raise TypeError(f"Tool {self.name} is client-side: answer its calls with a tool_result")
         kwargs: dict[str, Any] = {}
         if self._context_param:
             kwargs[self._context_param] = context
@@ -108,7 +147,11 @@ class Tool:
 def tool(fn: Callable[..., Any], /) -> Tool: ...
 @overload
 def tool(
-    *, name: str | None = None, description: str | None = None, strict: bool | None = None
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    strict: bool | None = None,
+    needs_approval: NeedsApproval = False,
 ) -> Callable[[Callable[..., Any]], Tool]: ...
 def tool(
     fn: Callable[..., Any] | None = None,
@@ -117,10 +160,12 @@ def tool(
     name: str | None = None,
     description: str | None = None,
     strict: bool | None = None,
+    needs_approval: NeedsApproval = False,
 ) -> Tool | Callable[[Callable[..., Any]], Tool]:
     """Turn a function into a tool. Its parameters become the input schema, or a single pydantic
     model parameter does; a parameter annotated `ToolContext` receives the call's context. The
-    docstring is the description unless one is given."""
+    docstring is the description unless one is given. `needs_approval` (`True`, or a function of
+    the validated input and context) makes the loop ask before running a call."""
 
     def wrap(fn: Callable[..., Any]) -> Tool:
         hints = typing.get_type_hints(fn)
@@ -153,12 +198,27 @@ def tool(
             input_model=model,
             description=description or inspect.getdoc(fn),
             strict=strict,
+            needs_approval=needs_approval,
         )
         made._spread = not is_model
         made._context_param = context_param
         return made
 
     return wrap(fn) if fn is not None else wrap
+
+
+def _positional_count(fn: Callable[..., Any]) -> int:
+    """How many positional arguments `fn` takes; 2 when it takes any number or cannot tell."""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return 2
+    if any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in params):
+        return 2
+    return sum(
+        p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        for p in params
+    )
 
 
 def result_fields(output: Any) -> dict[str, Any]:
@@ -197,6 +257,24 @@ def _schema_of(model: type[BaseModel] | None) -> dict[str, Any]:
     return schema
 
 
+@dataclass(frozen=True)
+class ToolApproval:
+    """A decision on a tool call awaiting approval."""
+
+    #: The call's id, from `approval_requests` or `pending_tool_calls()`.
+    tool_use_id: str
+    approved: bool
+    #: Why it was denied; sent to the model with the denial.
+    reason: str | None = None
+
+
+def to_approval(value: ToolApproval | Mapping[str, Any]) -> ToolApproval:
+    """A `ToolApproval`, from one or from a mapping with the same keys."""
+    if isinstance(value, ToolApproval):
+        return value
+    return ToolApproval(str(value["tool_use_id"]), bool(value["approved"]), value.get("reason"))
+
+
 @dataclass
 class ToolRunResult:
     """How a tool loop ended."""
@@ -206,6 +284,10 @@ class ToolRunResult:
     #: Every turn, in order.
     turns: list[ResponseResult]
     #: The model's own stop reason when it stopped; `max_iterations` when the loop hit its
-    #: limit; `unhandled_tool_calls` when the model called a tool with no local tool or handler.
-    #: The pending calls are then on `result.pending_tool_calls` for the caller to answer.
-    stop_reason: StopReason | Literal["max_iterations", "unhandled_tool_calls"]
+    #: limit; `unhandled_tool_calls` when the model called a tool with no function, local tool
+    #: or handler (a client-side tool), whose calls are then on `result.pending_tool_calls` for
+    #: the caller to answer; `awaiting_approval` when a call needs approval.
+    stop_reason: StopReason | Literal["max_iterations", "unhandled_tool_calls", "awaiting_approval"]
+    #: With `awaiting_approval`, the calls waiting for a decision; otherwise empty. None of the
+    #: step's calls ran: resume with `run_tools(..., approvals=...)`.
+    approval_requests: list[ToolCall] = field(default_factory=lambda: list[ToolCall]())

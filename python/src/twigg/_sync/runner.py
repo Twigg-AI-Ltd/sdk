@@ -8,16 +8,18 @@ import inspect
 from collections.abc import Generator, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from .._shared.result import ResponseResult, StreamEvent, ToolCall
 from .._shared.tools import (
     Tool,
+    ToolApproval,
     ToolContext,
     ToolHandler,
     ToolRunResult,
     error_text,
     result_fields,
+    to_approval,
 )
 from ..errors import StreamError
 from ._support import Lock, call_tool, gather_limited, try_acquire
@@ -48,9 +50,22 @@ class ToolResultSubmitted:
     call: ToolCall
     result: dict[str, Any]
     type: Literal["tool_result"] = "tool_result"
+    #: True for a call denied by `approvals`: it did not run, and `result` says why.
+    denied: bool = False
 
 
-ToolRunEvent = TurnStarted | TurnEvent | ToolResultSubmitted
+@dataclass(frozen=True)
+class ApprovalRequested:
+    """The loop stopped because these calls need approval. None of the step's calls ran."""
+
+    iteration: int
+    calls: list[ToolCall]
+    type: Literal["approval_request"] = "approval_request"
+
+
+#: What the loop did, in order. `ToolResultSubmitted` and `ApprovalRequested` carry the iteration
+#: of the turn that made the calls; calls answered when a loop resumes carry `-1`.
+ToolRunEvent = TurnStarted | TurnEvent | ToolResultSubmitted | ApprovalRequested
 
 
 class ToolRunner:
@@ -71,6 +86,7 @@ class ToolRunner:
         idempotency_key: str | None,
         stream_options: dict[str, Any],
         first_turn: Mapping[str, Any] | None = None,
+        approvals: Sequence[ToolApproval | Mapping[str, Any]] | None = None,
     ) -> None:
         self._responses = responses
         self._chat = chat
@@ -84,6 +100,8 @@ class ToolRunner:
         self._stream_options = stream_options
         #: Sent with the first turn only (`tool_choice`, `trigger`, `message_id`).
         self._first_turn = dict(first_turn or {})
+        #: Decisions to resume with, before the first turn; None when not resuming.
+        self._approvals = None if approvals is None else [to_approval(a) for a in approvals]
         self._events: list[ToolRunEvent] = []
         self._driver: Generator[ToolRunEvent, None, None] | None = None
         self._lock = Lock()
@@ -163,6 +181,13 @@ class ToolRunner:
         definitions = [t.definition for t in self._tools.values()]
         turns: list[ResponseResult] = []
         parts: list[Any] = list(self._request.pop("input"))
+        if self._approvals is not None:
+            resumed, ran, refused = self._resume(parts, self._approvals)
+            for call, part in refused:
+                yield ToolResultSubmitted(-1, call, part, denied=True)
+            for call, part in ran:
+                yield ToolResultSubmitted(-1, call, part)
+            parts.extend(resumed)
         iteration = 0
         while True:
             stream = self._responses._stream(
@@ -196,7 +221,16 @@ class ToolRunner:
             if result.stop_reason != "tool_use" or not pending:
                 self._outcome = ToolRunResult(result, turns, result.stop_reason)
                 return
-            if any(c.name not in self._tools and c.name not in self._handlers for c in pending):
+            # A step with any call needing approval runs none of them: running the rest and
+            # sending their results would start the next turn before anyone decided.
+            requests = [
+                c for c in pending if self._needs_approval(c, result.chat_id, result.run_id)
+            ]
+            if requests:
+                yield ApprovalRequested(iteration, requests)
+                self._outcome = ToolRunResult(result, turns, "awaiting_approval", requests)
+                return
+            if not all(self._runnable(c) for c in pending):
                 self._outcome = ToolRunResult(result, turns, "unhandled_tool_calls")
                 return
             if iteration + 1 >= self._max_iterations:
@@ -204,14 +238,130 @@ class ToolRunner:
                 return
 
             def run(call: ToolCall, turn: ResponseResult = result) -> dict[str, Any]:
-                return self._execute(call, turn)
+                return self._execute(call, turn.chat_id, turn.run_id)
 
             parts = gather_limited(pending, self._tool_concurrency, run)
             for call, part in zip(pending, parts, strict=True):
                 yield ToolResultSubmitted(iteration, call, part)
             iteration += 1
 
-    def _execute(self, call: ToolCall, turn: ResponseResult) -> dict[str, Any]:
+    def _runnable(self, call: ToolCall) -> bool:
+        local = self._tools.get(call.name)
+        return (local is not None and local.runnable) or call.name in self._handlers
+
+    def _needs_approval(self, call: ToolCall, chat_id: str, run_id: str) -> bool:
+        """Whether this call's tool asks for approval of these arguments."""
+        local = self._tools.get(call.name)
+        if local is None or not local.asks_approval or call.input_error is not None:
+            return False
+        # Arguments that fail validation go back to the model as an error without running.
+        ok, value = local.parse(call.input)
+        if not ok:
+            return False
+        try:
+            context = ToolContext(call, chat_id, run_id)
+            return bool(call_tool(local.needs_approval, value, context))
+        except Exception:
+            return True  # When the check itself fails, ask rather than run.
+
+    def _resume(
+        self, parts: list[Any], approvals: list[ToolApproval]
+    ) -> tuple[
+        list[dict[str, Any]],
+        list[tuple[ToolCall, dict[str, Any]]],
+        list[tuple[ToolCall, dict[str, Any]]],
+    ]:
+        """Answer the calls a previous loop left pending, as `approvals` decide. Returns the
+        results to submit alongside `parts`, the calls that ran, and the calls denied, each with
+        its result."""
+        chats = self._responses._chats
+        options = self._stream_options.get("options")
+        pending = chats._pending_tool_calls_at(self._chat, options)
+        by_id = {call.id: call for call in pending}
+        decisions: dict[str, ToolApproval] = {}
+        for approval in approvals:
+            if approval.tool_use_id not in by_id:
+                raise TypeError(
+                    f"Tool call {approval.tool_use_id} is not waiting for approval in this chat."
+                    " Reload the chat: it may already be answered."
+                )
+            decisions[approval.tool_use_id] = approval
+        answered = {
+            str(_field(part, "tool_use_id"))
+            for part in parts
+            if _field(part, "type") == "tool_result"
+        }
+
+        origin: tuple[str, str] | None = None
+
+        def find_origin() -> tuple[str, str]:
+            nonlocal origin
+            if origin is None:
+                chat_id = (
+                    self._chat
+                    if isinstance(self._chat, str)
+                    else str((chats._get_at(self._chat, None, options)).id)
+                )
+                origin = (chat_id, self._last_run_id())
+            return origin
+
+        to_run: list[ToolCall] = []
+        results: list[dict[str, Any]] = []
+        refused: list[tuple[ToolCall, dict[str, Any]]] = []
+        undecided: list[ToolCall] = []
+        for call in pending:
+            if call.id in answered:
+                continue
+            decision = decisions.get(call.id)
+            local = self._tools.get(call.name)
+            runnable = self._runnable(call)
+            if decision is not None and not decision.approved:
+                part = _denied(call, decision.reason)
+                results.append(part)
+                refused.append((call, part))
+            elif decision is not None and not runnable:
+                raise TypeError(
+                    f"{call.name} ({call.id}) was approved, but no tool or handler named"
+                    f" {call.name} was passed. Pass the same tools when resuming."
+                )
+            elif runnable and (
+                decision is not None
+                or local is None
+                or not local.asks_approval
+                or not self._needs_approval(call, *find_origin())
+            ):
+                to_run.append(call)
+            else:
+                undecided.append(call)
+        if undecided:
+            names = ", ".join(f"{c.name} ({c.id})" for c in undecided)
+            raise TypeError(
+                f"These tool calls still need an answer: {names}. Approve or deny each one, or"
+                " send a tool_result for a client-side tool."
+            )
+        ran: list[tuple[ToolCall, dict[str, Any]]] = []
+        if to_run:
+            chat_id, run_id = find_origin()
+
+            def run(call: ToolCall) -> dict[str, Any]:
+                return self._execute(call, chat_id, run_id)
+
+            outputs = gather_limited(to_run, self._tool_concurrency, run)
+            ran = list(zip(to_run, outputs, strict=True))
+        # Submit in the order the model made the calls.
+        by_call = {r["tool_use_id"]: r for r in results} | {p["tool_use_id"]: p for _, p in ran}
+        return [by_call[c.id] for c in pending if c.id in by_call], ran, refused
+
+    def _last_run_id(self) -> str:
+        """The chat's latest turn: the run whose calls are pending."""
+        options = self._stream_options.get("options")
+        page = self._responses._chats._runs_at(self._chat, {"limit": 10}, options)
+        for run in page:
+            if run.origin == "customer":
+                return str(run.id)
+        raise TypeError("This chat has no runs, so it has no tool calls to resume.")
+
+    def _execute(self, call: ToolCall, chat_id: str, run_id: str) -> dict[str, Any]:
         base: dict[str, Any] = {
             "type": "tool_result",
             "tool_use_id": call.id,
@@ -220,10 +370,10 @@ class ToolRunner:
         if call.input_error is not None:
             text = f"The arguments were not valid JSON: {call.input_error}"
             return {**base, "text": text, "is_error": True}
-        context = ToolContext(call, turn.chat_id, turn.run_id)
+        context = ToolContext(call, chat_id, run_id)
         try:
             local = self._tools.get(call.name)
-            if local is not None:
+            if local is not None and local.runnable:
                 ok, value = local.parse(call.input)
                 if not ok:
                     text = f"Invalid arguments for {call.name}: {value}"
@@ -238,6 +388,26 @@ class ToolRunner:
                 raise
             return {**base, "text": error_text(error), "is_error": True}
         return {**base, **result_fields(output)}
+
+
+def _denied(call: ToolCall, reason: str | None) -> dict[str, Any]:
+    """The result a denied call sends the model."""
+    return {
+        "type": "tool_result",
+        "tool_use_id": call.id,
+        "tool_name": call.name,
+        "text": f"The user denied this tool call: {reason}"
+        if reason
+        else ("The user denied this tool call."),
+        "is_error": True,
+    }
+
+
+def _field(part: Any, name: str) -> Any:
+    """A field of a submitted part, given as a mapping or a model."""
+    if isinstance(part, Mapping):
+        return cast("Mapping[str, Any]", part).get(name)
+    return getattr(part, name, None)
 
 
 def _at_least_one(limit: object) -> int:

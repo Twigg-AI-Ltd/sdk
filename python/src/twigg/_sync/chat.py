@@ -22,7 +22,7 @@ from .._generated.models import (
 from .._shared.input import MessageInput, to_parts
 from .._shared.options import RetryFields, ToolLoopFields, TurnFields, pick
 from .._shared.request import RequestOptions, compact
-from .._shared.result import ResponseResult
+from .._shared.result import ResponseResult, ToolCall
 from .pagination import HistoryPage, Page
 from .resources import UNSET, ChatRef, Chats, ExternalRef, Id, _Unset, _update_body
 from .responses import Responses
@@ -63,7 +63,7 @@ class _AsyncChatHandle:
     def run_tools(self, input: MessageInput, **fields: Unpack[ToolLoopFields]) -> ToolRunner:
         """Send a message and run the tool loop until the model stops calling tools."""
         defaults = pick(self.defaults, ToolLoopFields)
-        for one_turn in ("trigger", "message_id"):
+        for one_turn in ("trigger", "message_id", "approvals"):
             defaults.pop(one_turn, None)
         request: dict[str, Any] = {**defaults, **fields}
         return self._responses._run_tools(
@@ -109,13 +109,20 @@ class _AsyncChatHandle:
 
     def last_prompt(self, *, options: RequestOptions | None = None) -> HistoryPart | None:
         """The chat's last prompt, read from history, or None for a chat never prompted. Its id
-        is what `regenerate` and `edit` take."""
+        is what `regenerate` and `edit` take; its `client_data` is what it was sent with."""
         # Walking back from the newest page yields parts newest first.
-        page = self._chats._history_at(self._ref, {"limit": 50}, options)
+        query = {"limit": 50, "include_client_data": True}
+        page = self._chats._history_at(self._ref, query, options)
         for part in page:
             if isinstance(part.part, HistoryPrompt):
                 return part
         return None
+
+    def pending_tool_calls(self, *, options: RequestOptions | None = None) -> list[ToolCall]:
+        """Tool calls the chat is waiting on, oldest first: calls since the last prompt with no
+        `tool_result` yet, such as client-side tools or calls awaiting approval. Answer them with
+        `tool_result` parts, or resume a tool loop with `run_tools(..., approvals=...)`."""
+        return self._chats._pending_tool_calls_at(self._ref, options)
 
     def history(
         self,

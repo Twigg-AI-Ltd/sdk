@@ -38,6 +38,8 @@ pip install twigg && python python/02_send.py
 | 20 | Rename a chat, merge its metadata, and keep your own `client_data` beside a message |
 | 21 | Structured output with `response_format`, and forcing a tool with `tool_choice` |
 | 22 | Regenerate the last answer, then edit the last prompt |
+| 23 | Approvals: a tool that asks first, and resuming the loop with the decision |
+| 24 | A client-side tool: no `run`, answered by the caller with `tool_result` parts |
 
 `cli/` is configuration as code with `@twigg/cli`: `bash cli/run.sh` validates, plans, applies,
 re-plans, resolves and then withdraws `cli/twigg.config.yaml` in the `examples/cli` namespace.

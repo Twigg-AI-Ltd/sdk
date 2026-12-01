@@ -31,6 +31,7 @@ export type InferOutput<S> = S extends StandardSchema<unknown, infer O> ? O : un
 export interface ToolContext {
   call: ToolCall;
   chatId: ChatId;
+  /** The run whose turn made the call. For a call resumed after an approval, that earlier run. */
   runId: RunId;
   signal: AbortSignal | undefined;
 }
@@ -67,7 +68,13 @@ export interface Tool<Input = unknown> {
   readonly definition: ToolDefinition;
   /** Validate the model's arguments. */
   parse(input: unknown): Promise<{ ok: true; value: Input } | { ok: false; message: string }>;
-  run(input: Input, context: ToolContext): ToolOutput | Promise<ToolOutput>;
+  /**
+   * Run the tool. Absent for a client-side tool: the loop stops with `unhandled_tool_calls` and
+   * the caller answers the call with a `tool_result` in the next request.
+   */
+  run?(input: Input, context: ToolContext): ToolOutput | Promise<ToolOutput>;
+  /** Whether this call must be approved before it runs. Absent means never. */
+  needsApproval?(input: Input, context: ToolContext): boolean | Promise<boolean>;
 }
 
 /** A tool of any input type, for collections of tools. */
@@ -79,7 +86,18 @@ interface BaseSpec<Input> {
   description?: string;
   /** Ask the provider to guarantee calls validate against the schema. */
   strict?: boolean;
-  run: (input: Input, context: ToolContext) => ToolOutput | Promise<ToolOutput>;
+  /**
+   * What the tool does. Leave it out for a client-side tool, one the caller answers itself (a
+   * browser action, a question to the user): the loop then stops with `unhandled_tool_calls`
+   * and the call is on `result.pendingToolCalls`.
+   */
+  run?: (input: Input, context: ToolContext) => ToolOutput | Promise<ToolOutput>;
+  /**
+   * Ask before running. `true`, or a function of the validated input. A step with any call
+   * needing approval runs none of its calls: the loop stops with `awaiting_approval` and the
+   * calls on `approvalRequests`. Resume with `runTools({ approvals })`.
+   */
+  needsApproval?: boolean | ((input: Input, context: ToolContext) => boolean | Promise<boolean>);
 }
 
 /** A tool whose input is described and validated by a Standard Schema, such as Zod. */
@@ -130,6 +148,14 @@ export function tool(spec: SchemaToolSpec<StandardSchema> | JsonToolSpec<unknown
           .join("; "),
       };
     },
-    run: spec.run as Tool["run"],
+    ...(spec.run ? { run: spec.run as Tool["run"] } : {}),
+    ...(spec.needsApproval === undefined || spec.needsApproval === false
+      ? {}
+      : {
+          needsApproval:
+            typeof spec.needsApproval === "function"
+              ? (spec.needsApproval as NonNullable<Tool["needsApproval"]>)
+              : () => true,
+        }),
   };
 }
