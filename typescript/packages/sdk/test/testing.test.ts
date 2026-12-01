@@ -33,6 +33,41 @@ describe("MockTwigg", () => {
     expect(twigg.server.calls.filter((c) => c.path.endsWith("/responses"))).toHaveLength(2);
   });
 
+  it("pauses a tool loop for approval and resumes it from stored history", async () => {
+    const twigg = new MockTwigg();
+    const removed: string[] = [];
+    const remove = tool<{ path: string }>({
+      name: "delete_file",
+      inputSchema: { type: "object", properties: { path: { type: "string" } } },
+      needsApproval: true,
+      run: ({ path }, context) => {
+        removed.push(`${path}@${context.runId === first.result.runId}`);
+        return `deleted ${path}`;
+      },
+    });
+    twigg.respond(
+      streamBuilder().toolCall("delete_file", { path: "a.txt" }).done(),
+      ({ history }) => {
+        const last = history.at(-1)?.part;
+        return streamBuilder()
+          .text(last?.type === "tool_result" ? `Done: ${last.text}` : "?")
+          .done();
+      },
+    );
+
+    const chat = await twigg.chats.open({}, { model: "claude-opus-5" });
+    const first = await chat.runTools("Delete a.txt", { tools: [remove] }).final();
+    expect(first.stopReason).toBe("awaiting_approval");
+    expect(removed).toEqual([]);
+    expect((await chat.pendingToolCalls()).map((c) => c.input)).toEqual([{ path: "a.txt" }]);
+
+    const approvals = first.approvalRequests.map((c) => ({ toolUseId: c.id, approved: true }));
+    const second = await chat.runTools([], { tools: [remove], approvals }).final();
+    expect(second.result.text).toBe("Done: deleted a.txt");
+    expect(removed).toEqual(["a.txt@true"]);
+    expect(await chat.pendingToolCalls()).toEqual([]);
+  });
+
   it("lets the SDK recover a turn whose connection dropped", async () => {
     const twigg = new MockTwigg();
     twigg.respond(streamBuilder().text("All ", "of it").done().disconnectAfter(2));

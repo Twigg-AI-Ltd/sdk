@@ -4,9 +4,11 @@ model's published limits."""
 from __future__ import annotations
 
 import base64
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import unquote_to_bytes
 
 import httpx
 
@@ -50,6 +52,20 @@ def from_base64(data: str, mime: str, filename: str | None = None) -> dict[str, 
     if data.startswith("data:"):
         raise ValueError("Pass the base64 payload without its data: URI prefix")
     return {"mime": mime, "data_base64": data, "filename": filename}
+
+
+def from_data_url(url: str, filename: str | None = None) -> dict[str, Any]:
+    """Build an attachment from a `data:` URL, as browsers produce for an uploaded file. The MIME
+    type comes from the URL. A URL without `;base64` is percent-encoded text, converted to bytes
+    first."""
+    match = re.match(r"^data:([^;,]*)((?:;[^;,]*)*),(.*)$", url, re.DOTALL)
+    if match is None:
+        raise ValueError("Not a data: URL")
+    kind, params, payload = match.groups()
+    mime = kind or "text/plain"
+    if "base64" in params.split(";"):
+        return from_base64(payload, mime, filename)
+    return from_bytes(unquote_to_bytes(payload), mime, filename)
 
 
 def from_file(path: str | Path, mime: str | None = None) -> dict[str, Any]:

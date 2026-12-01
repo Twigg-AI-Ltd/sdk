@@ -9,7 +9,7 @@ from typing import Any, Literal
 from typing_extensions import TypedDict
 
 from .request import RequestOptions
-from .tools import Tool, ToolHandler
+from .tools import Tool, ToolApproval, ToolHandler
 
 ReasoningEffort = Literal["off", "low", "medium", "high", "x_high", "max"]
 #: `"auto"`, `"none"`, `"required"`, or `{"type": "tool", "name": ...}` to force one tool.
@@ -78,6 +78,8 @@ class ToolLoopFields(TypedDict, total=False):
     #: Rewind the latest turn before the loop's first turn (see `regenerate` and `edit`).
     trigger: Literal["regenerate", "edit"]
     message_id: str
+    #: Resume a loop stopped with `awaiting_approval`: a decision per call awaiting one.
+    approvals: Sequence[ToolApproval | Mapping[str, Any]]
     recover: bool
     options: RequestOptions
 

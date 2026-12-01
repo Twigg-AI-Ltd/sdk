@@ -32,6 +32,20 @@ export function fromBytes(
   return { mime, data_base64: toBase64(data), filename: filename ?? null };
 }
 
+/**
+ * Build an attachment from a `data:` URL, as browsers produce for an uploaded file. The MIME type
+ * comes from the URL. Only base64 URLs are accepted; others are percent-encoded text, which this
+ * converts to bytes first.
+ */
+export function fromDataUrl(url: string, filename?: string): SubmittedMedia {
+  const match = /^data:([^;,]*)((?:;[^;,]*)*),(.*)$/s.exec(url);
+  if (!match) throw new TypeError("Not a data: URL");
+  const [, type, params = "", payload = ""] = match;
+  const mime = type || "text/plain";
+  if (params.split(";").includes("base64")) return fromBase64(payload, mime, filename);
+  return fromBytes(new TextEncoder().encode(decodeURIComponent(payload)), mime, filename);
+}
+
 /** Build an attachment from standard base64, without a data-URI prefix. */
 export function fromBase64(data: string, mime: string, filename?: string): SubmittedMedia {
   if (data.startsWith("data:"))
@@ -177,4 +191,13 @@ function toBase64(bytes: Uint8Array): string {
 }
 
 /** Attachment helpers: `media.fromFile("chart.png")` and friends. */
-export const media = { fromBytes, fromBase64, fromFile, fromUrl, guessMime, check, toSubmittable };
+export const media = {
+  fromBytes,
+  fromBase64,
+  fromDataUrl,
+  fromFile,
+  fromUrl,
+  guessMime,
+  check,
+  toSubmittable,
+};

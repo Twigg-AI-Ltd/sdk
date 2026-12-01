@@ -17,7 +17,7 @@ from .._shared.options import (
 )
 from .._shared.request import RequestOptions, compact
 from .._shared.result import TwiggWarning
-from .._shared.tools import Tool, ToolHandler
+from .._shared.tools import Tool, ToolApproval, ToolHandler
 from ..errors import TwiggError
 from .resources import Aborts, ChatRef, Chats, ExternalRef, Id, Runs
 from .runner import ToolRunner
@@ -35,6 +35,8 @@ class Responses:
         model: str | None = None,
     ) -> None:
         self._model = model
+        #: For the tool runner's history reads.
+        self._chats = chats
         self._aborts = Aborts(transport)
         self._deps = StreamDeps(
             transport=transport,
@@ -241,6 +243,7 @@ class Responses:
         response_format: Mapping[str, Any] | None = None,
         trigger: Literal["regenerate", "edit"] | None = None,
         message_id: Id | None = None,
+        approvals: Sequence[ToolApproval | Mapping[str, Any]] | None = None,
         recover: bool = True,
         options: RequestOptions | None = None,
     ) -> ToolRunner:
@@ -254,7 +257,14 @@ class Responses:
 
         `response_format` applies to every turn, so the final answer follows it. `tool_choice`,
         `trigger` and `message_id` apply to the first turn only: a forced choice on every turn
-        would call tools forever, and a rewind happens once."""
+        would call tools forever, and a rewind happens once.
+
+        `approvals` resumes a loop that stopped with `awaiting_approval`. Before the first turn
+        the loop reads the chat's pending calls and answers each: an approved call runs with
+        the arguments the model sent, a denied one gets an error result carrying the reason, one
+        that needs no approval runs as usual, and one already answered in `input` is left to
+        that answer. A decision for a call the chat is not waiting on raises `TypeError`, and so
+        does a pending call left without an answer."""
         return self._run_tools(
             chat_id,
             model=model,
@@ -275,6 +285,7 @@ class Responses:
             response_format=response_format,
             trigger=trigger,
             message_id=message_id,
+            approvals=approvals,
             recover=recover,
             options=options,
         )
@@ -314,6 +325,7 @@ class Responses:
         response_format: Mapping[str, Any] | None = None,
         trigger: Literal["regenerate", "edit"] | None = None,
         message_id: Id | None = None,
+        approvals: Sequence[ToolApproval | Mapping[str, Any]] | None = None,
         recover: bool = True,
         options: RequestOptions | None = None,
     ) -> ToolRunner:
@@ -347,6 +359,7 @@ class Responses:
             idempotency_key=idempotency_key,
             stream_options={"recover": recover, "options": options},
             first_turn={k: v for k, v in first_turn.items() if v is not None},
+            approvals=approvals,
         )
 
     def _resolve_model(self, model: str | None) -> str:

@@ -140,6 +140,20 @@ describe("media", () => {
     expect(() => media.fromBase64("data:image/png;base64,AAAA", "image/png")).toThrow(/prefix/);
   });
 
+  it("reads a browser data: URL, base64 or percent-encoded", () => {
+    expect(media.fromDataUrl("data:image/png;base64,AAAA", "a.png")).toEqual({
+      mime: "image/png",
+      data_base64: "AAAA",
+      filename: "a.png",
+    });
+    expect(media.fromDataUrl("data:text/plain;charset=utf-8,hi%20there")).toEqual({
+      mime: "text/plain",
+      data_base64: btoa("hi there"),
+      filename: null,
+    });
+    expect(() => media.fromDataUrl("https://example.com/a.png")).toThrow(/data: URL/);
+  });
+
   it("checks attachments against a model's limits", () => {
     const model = {
       name: "m",

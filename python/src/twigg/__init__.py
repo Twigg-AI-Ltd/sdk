@@ -35,6 +35,7 @@ from ._shared.result import (
 )
 from ._shared.tools import (
     Tool,
+    ToolApproval,
     ToolContext,
     ToolHandler,
     ToolResult,
@@ -45,7 +46,14 @@ from ._shared.tools import (
 from ._sync.chat import Chat, ExternalChat
 from ._sync.client import Twigg
 from ._sync.pagination import HistoryPage, Page
-from ._sync.runner import ToolResultSubmitted, ToolRunEvent, ToolRunner, TurnEvent, TurnStarted
+from ._sync.runner import (
+    ApprovalRequested,
+    ToolResultSubmitted,
+    ToolRunEvent,
+    ToolRunner,
+    TurnEvent,
+    TurnStarted,
+)
 from ._sync.scope import NamespaceScope
 from ._sync.stream import ResponseStream
 from ._version import __version__
@@ -73,6 +81,7 @@ __all__ = [
     "DEFAULT_BASE_URL",
     "APIConnectionError",
     "APITimeoutError",
+    "ApprovalRequested",
     "AsyncChat",
     "AsyncExternalChat",
     "AsyncHistoryPage",
@@ -119,6 +128,7 @@ __all__ = [
     "StreamEvent",
     "TextBlock",
     "Tool",
+    "ToolApproval",
     "ToolCall",
     "ToolCallBlock",
     "ToolContext",

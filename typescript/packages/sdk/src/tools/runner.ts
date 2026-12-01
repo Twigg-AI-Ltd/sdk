@@ -4,7 +4,7 @@ import type { ChatRef } from "../resources/chats.js";
 import type { ResponseRequest, Responses } from "../resources/responses.js";
 import type { ResponseStream, StreamEvent, StreamOptions } from "../streaming/response-stream.js";
 import type { ResponseResult, ToolCall } from "../streaming/result.js";
-import type { OpenChatRequest, SubmittedPart } from "../types.js";
+import type { ChatId, OpenChatRequest, RunId, SubmittedPart, ToolUseId } from "../types.js";
 import { type AnyTool, type ToolContext, type ToolOutput, ToolResult } from "./tool.js";
 
 type ToolResultPart = Extract<SubmittedPart, { type: "tool_result" }>;
@@ -34,12 +34,42 @@ export interface RunToolsRequest extends Omit<ResponseRequest, "tools" | "idempo
    * recovers turns that already ran instead of repeating them. Generated per turn when absent.
    */
   idempotencyKey?: string;
+  /**
+   * Resume a loop that stopped with `awaiting_approval`, with a decision for each call awaiting
+   * one. Before the first turn the loop reads the chat's pending calls and answers each: an
+   * approved call runs with the arguments the model sent, a denied one gets an error result
+   * carrying the reason, one that needs no approval runs as usual, and one already answered in
+   * `input` is left to that answer. Then the loop carries on. A decision for a call the chat is
+   * not waiting on throws, and so does a pending call left without an answer.
+   */
+  approvals?: ToolApproval[];
 }
 
+/** A decision on a tool call awaiting approval. */
+export interface ToolApproval {
+  /** The call's id, from `approvalRequests` or `pendingToolCalls()`. */
+  toolUseId: ToolUseId;
+  approved: boolean;
+  /** Why it was denied; sent to the model with the denial. */
+  reason?: string;
+}
+
+/**
+ * What the loop did, in order. `tool_result` and `approval_request` carry the iteration of the
+ * turn that made the calls; calls answered when a loop resumes carry `-1`.
+ */
 export type ToolRunEvent =
   | { type: "turn"; iteration: number; stream: ResponseStream }
   | { type: "event"; iteration: number; event: StreamEvent }
-  | { type: "tool_result"; iteration: number; call: ToolCall; result: ToolResultPart };
+  | {
+      type: "tool_result";
+      iteration: number;
+      call: ToolCall;
+      result: ToolResultPart;
+      /** True for a call denied by `approvals`: it did not run, and `result` says why. */
+      denied?: boolean;
+    }
+  | { type: "approval_request"; iteration: number; calls: ToolCall[] };
 
 export interface ToolRunResult {
   /** The last turn's result. */
@@ -48,11 +78,24 @@ export interface ToolRunResult {
   turns: ResponseResult[];
   /**
    * `end_turn` and friends when the model stopped; `max_iterations` when the loop hit its limit;
-   * `unhandled_tool_calls` when the model called a tool with no local tool or handler. The
-   * pending calls are then on `result.pendingToolCalls` for the caller to answer.
+   * `unhandled_tool_calls` when the model called a tool with no `run`, local tool or handler
+   * (a client-side tool), whose calls are then on `result.pendingToolCalls` for the caller to
+   * answer; `awaiting_approval` when a call needs approval, which `approvalRequests` lists.
    */
-  stopReason: ResponseResult["stopReason"] | "max_iterations" | "unhandled_tool_calls";
+  stopReason:
+    | ResponseResult["stopReason"]
+    | "max_iterations"
+    | "unhandled_tool_calls"
+    | "awaiting_approval";
+  /**
+   * With `awaiting_approval`, the calls waiting for a decision; otherwise empty. None of the
+   * step's calls ran: resume with `runTools({ approvals })`.
+   */
+  approvalRequests: ToolCall[];
 }
+
+/** The chat and run a tool call belongs to, for its context. */
+type CallOrigin = { chatId: ChatId; runId: RunId };
 
 export class ToolRunner implements AsyncIterable<ToolRunEvent> {
   private readonly events: ToolRunEvent[] = [];
@@ -124,8 +167,12 @@ export class ToolRunner implements AsyncIterable<ToolRunEvent> {
     // Fields that act on the turn they arrive with, not on the loop: a rewind or retry must
     // happen once, and a forced tool_choice on every step would call tools forever. Later
     // steps leave them out; response_format, system and the rest apply to every step.
-    const { retry_of, trigger, message_id, tool_choice, ...everyTurn } = request;
+    const { retry_of, trigger, message_id, tool_choice, approvals, ...everyTurn } = request;
     const firstTurn = { retry_of, trigger, message_id, tool_choice };
+    const run = (call: ToolCall, origin: CallOrigin) =>
+      this.execute(call, origin, local.get(call.name), handled.get(call.name), onToolError);
+    if (approvals)
+      input = [...input, ...(await this.resume(input, approvals, local, handled, run))];
 
     for (let iteration = 0; ; iteration++) {
       const stream = this.responses.createAt(
@@ -152,29 +199,150 @@ export class ToolRunner implements AsyncIterable<ToolRunEvent> {
         input = result.answeredToolResults;
         continue;
       }
-      if (result.stopReason !== "tool_use" || pending.length === 0)
-        return { result, turns, stopReason: result.stopReason };
-      if (pending.some((call) => !local.has(call.name) && !handled.has(call.name)))
-        return { result, turns, stopReason: "unhandled_tool_calls" };
-      if (iteration + 1 >= maxIterations) return { result, turns, stopReason: "max_iterations" };
+      const end = (stopReason: ToolRunResult["stopReason"], approvalRequests: ToolCall[] = []) => ({
+        result,
+        turns,
+        stopReason,
+        approvalRequests,
+      });
+      if (result.stopReason !== "tool_use" || pending.length === 0) return end(result.stopReason);
+      const origin = { chatId: result.chatId, runId: result.runId };
+      // A step with any call needing approval runs none of them: running the rest and sending
+      // their results would start the next turn before anyone decided.
+      const approvalRequests = await this.needingApproval(pending, local, origin);
+      if (approvalRequests.length > 0) {
+        this.publish({ type: "approval_request", iteration, calls: approvalRequests });
+        return end("awaiting_approval", approvalRequests);
+      }
+      if (pending.some((call) => !local.get(call.name)?.run && !handled.has(call.name)))
+        return end("unhandled_tool_calls");
+      if (iteration + 1 >= maxIterations) return end("max_iterations");
 
       input = await pool(pending, toolConcurrency, async (call) => {
-        const part = await this.execute(
-          call,
-          result,
-          local.get(call.name),
-          handled.get(call.name),
-          onToolError,
-        );
+        const part = await run(call, origin);
         this.publish({ type: "tool_result", iteration, call, result: part });
         return part;
       });
     }
   }
 
+  /** The calls among `pending` whose tool asks for approval of these arguments. */
+  private async needingApproval(
+    pending: ToolCall[],
+    local: Map<string, AnyTool>,
+    origin: CallOrigin,
+  ): Promise<ToolCall[]> {
+    const needs = await Promise.all(
+      pending.map(async (call) => {
+        const tool = local.get(call.name);
+        if (!tool?.needsApproval || call.inputError) return false;
+        // Arguments that fail validation go back to the model as an error without running.
+        const parsed = await tool.parse(call.input);
+        if (!parsed.ok) return false;
+        try {
+          return await tool.needsApproval(parsed.value, this.context(call, origin));
+        } catch {
+          return true; // When the check itself fails, ask rather than run.
+        }
+      }),
+    );
+    return pending.filter((_, i) => needs[i]);
+  }
+
+  /**
+   * Answer the calls a previous loop left pending, as `approvals` decide, before the first turn.
+   * Returns the results to submit alongside `input`.
+   */
+  private async resume(
+    input: SubmittedPart[],
+    approvals: ToolApproval[],
+    local: Map<string, AnyTool>,
+    handled: Map<string, ToolHandler>,
+    run: (call: ToolCall, origin: CallOrigin) => Promise<ToolResultPart>,
+  ): Promise<ToolResultPart[]> {
+    const chats = this.responses.chats;
+    const pending = await chats.pendingToolCallsAt(this.chat, this.options);
+    const byId = new Map(pending.map((call) => [call.id, call]));
+    const decisions = new Map<string, ToolApproval>();
+    for (const approval of approvals) {
+      if (!byId.has(approval.toolUseId))
+        throw new TypeError(
+          `Tool call ${approval.toolUseId} is not waiting for approval in this chat. Reload the chat: it may already be answered.`,
+        );
+      decisions.set(approval.toolUseId, approval);
+    }
+    const answered = new Set(
+      input.flatMap((part) => (part.type === "tool_result" ? [part.tool_use_id] : [])),
+    );
+
+    // Which calls to run, which to deny, and whether anything is still undecided.
+    const toRun: ToolCall[] = [];
+    const results: ToolResultPart[] = [];
+    let origin: CallOrigin | undefined;
+    const findOrigin = async () =>
+      (origin ??= {
+        chatId: typeof this.chat === "string" ? this.chat : (await chats.getAt(this.chat)).id,
+        runId: await this.lastRunId(),
+      });
+    const undecided: ToolCall[] = [];
+    for (const call of pending) {
+      if (answered.has(call.id)) continue;
+      const decision = decisions.get(call.id);
+      const tool = local.get(call.name);
+      const runnable = Boolean(tool?.run) || handled.has(call.name);
+      if (decision && !decision.approved) {
+        const part = denied(call, decision.reason);
+        results.push(part);
+        this.publish({ type: "tool_result", iteration: -1, call, result: part, denied: true });
+      } else if (decision && !runnable) {
+        throw new TypeError(
+          `${call.name} (${call.id}) was approved, but no tool or handler named ${call.name} was passed. Pass the same tools when resuming.`,
+        );
+      } else if (decision && runnable) {
+        toRun.push(call);
+      } else if (
+        !decision &&
+        runnable &&
+        (!tool?.needsApproval ||
+          (await this.needingApproval([call], local, await findOrigin())).length === 0)
+      ) {
+        toRun.push(call);
+      } else {
+        undecided.push(call);
+      }
+    }
+    if (undecided.length > 0)
+      throw new TypeError(
+        `These tool calls still need an answer: ${undecided.map((c) => `${c.name} (${c.id})`).join(", ")}. ` +
+          "Approve or deny each one, or send a tool_result for a client-side tool.",
+      );
+    if (toRun.length === 0) return results;
+    const from = await findOrigin();
+    const ran = await pool(toRun, this.request.toolConcurrency ?? 8, async (call) => {
+      const part = await run(call, from);
+      this.publish({ type: "tool_result", iteration: -1, call, result: part });
+      return part;
+    });
+    // Submit in the order the model made the calls.
+    const all = new Map([...results, ...ran].map((part) => [part.tool_use_id, part]));
+    return pending.flatMap((call) => all.get(call.id) ?? []);
+  }
+
+  /** The chat's latest turn: the run whose calls are pending. */
+  private async lastRunId(): Promise<RunId> {
+    for await (const run of this.responses.chats.runsAt(this.chat, { limit: 10 }, this.options)) {
+      if (run.origin === "customer") return run.id;
+    }
+    throw new TypeError("This chat has no runs, so it has no tool calls to resume.");
+  }
+
+  private context(call: ToolCall, origin: CallOrigin): ToolContext {
+    return { call, chatId: origin.chatId, runId: origin.runId, signal: this.options.signal };
+  }
+
   private async execute(
     call: ToolCall,
-    turn: ResponseResult,
+    origin: CallOrigin,
     local: AnyTool | undefined,
     handler: ToolHandler | undefined,
     onToolError: "send" | "throw",
@@ -186,15 +354,10 @@ export class ToolRunner implements AsyncIterable<ToolRunEvent> {
         text: `The arguments were not valid JSON: ${call.inputError}`,
         is_error: true,
       };
-    const context: ToolContext = {
-      call,
-      chatId: turn.chatId,
-      runId: turn.runId,
-      signal: this.options.signal,
-    };
+    const context = this.context(call, origin);
     try {
       let output: ToolOutput;
-      if (local) {
+      if (local?.run) {
         const parsed = await local.parse(call.input);
         if (!parsed.ok)
           return {
@@ -204,7 +367,7 @@ export class ToolRunner implements AsyncIterable<ToolRunEvent> {
           };
         output = await local.run(parsed.value, context);
       } else {
-        // biome-ignore lint/style/noNonNullAssertion: the loop only executes handled calls.
+        // biome-ignore lint/style/noNonNullAssertion: only runnable calls are executed.
         output = await handler!(call.input, context);
       }
       return { ...base, ...toResultFields(output) };
@@ -234,6 +397,17 @@ export class ToolRunner implements AsyncIterable<ToolRunEvent> {
     this.wake = undefined;
     wake?.();
   }
+}
+
+/** The result a denied call sends the model. */
+function denied(call: ToolCall, reason: string | undefined): ToolResultPart {
+  return {
+    type: "tool_result",
+    tool_use_id: call.id,
+    tool_name: call.name,
+    text: `The user denied this tool call${reason ? `: ${reason}` : "."}`,
+    is_error: true,
+  };
 }
 
 function toResultFields(
