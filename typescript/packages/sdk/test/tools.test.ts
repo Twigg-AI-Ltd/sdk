@@ -484,6 +484,55 @@ describe("approvals", () => {
     await expect(run).rejects.toThrow(/no tool or handler named delete_file/);
   });
 
+  it("resume: refuses a chat outside the request's namespace before any tool runs", async () => {
+    let ran = false;
+    const del = tool({
+      name: "delete_file",
+      inputSchema: { type: "object" },
+      needsApproval: true,
+      run: () => {
+        ran = true;
+        return "";
+      },
+    });
+    const { twigg, api } = setup();
+    api.reply(json({ id: "chat_9", external_id: "ext-1", namespace: "users/alice" }));
+    const run = twigg.responses
+      .runToolsByExternalId("ext-1", {
+        model: "m",
+        input: [],
+        tools: [del],
+        chat: { namespace: "users/mallory" },
+        approvals: [{ toolUseId: "t2", approved: true }],
+      })
+      .final();
+    await expect(run).rejects.toMatchObject({
+      status: 409,
+      code: "external_id_namespace_mismatch",
+    });
+    expect(ran).toBe(false);
+    expect(api.requests.map((r) => r.url.pathname)).toEqual(["/api/v1/chats/external/ext-1"]);
+  });
+
+  it("resume: carries on for a chat in the request's namespace", async () => {
+    const { twigg, api } = setup();
+    api.reply(
+      json({ id: "chat_9", external_id: "ext-1", namespace: "users/alice" }),
+      historyPage([promptPart, callPart("t2", "delete_file", '{"path":"b"}')]),
+      answerTurn("ok"),
+    );
+    await twigg.responses
+      .runToolsByExternalId("ext-1", {
+        model: "m",
+        input: [],
+        tools: [deleteFile],
+        chat: { namespace: "users/alice" },
+        approvals: [{ toolUseId: "t2", approved: false }],
+      })
+      .final();
+    expect(api.requests.at(-1)?.url.pathname).toBe("/api/v1/chats/external/ext-1/responses");
+  });
+
   it("resume: refuses a decision for a call the chat is not waiting on", async () => {
     const { twigg, api } = setup();
     api.reply(

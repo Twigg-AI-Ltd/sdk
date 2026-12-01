@@ -266,6 +266,9 @@ Resuming with `approvals` reads the chat's pending calls and answers each one be
 turn: an approved call runs with the arguments the model sent, a denied one goes back to the model
 as an error with your `reason`, and a call that needs no approval runs as usual. A decision for a
 call the chat is not waiting on raises `TypeError`, as does a pending call left without one.
+When the request names `chat={"namespace": ...}`, the chat must be in that namespace before
+anything runs (a chat id from someone else's namespace raises `ConflictError`,
+`external_id_namespace_mismatch`), so pass it whenever the chat id comes from a browser.
 Arguments that fail validation are not asked about; they go back to the model as an error.
 
 ### Client-side tools
