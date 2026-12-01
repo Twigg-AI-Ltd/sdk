@@ -104,11 +104,16 @@ def build_headers(
 
 
 def should_retry(request: ApiRequest, error: TwiggError, attempt: int, max_retries: int) -> bool:
-    """Whether a failed attempt may be repeated. 429 always: the API rejects before doing
-    anything. Network errors, timeouts and 5xx only when repeating the request is harmless."""
+    """Whether a failed attempt may be repeated. 429 and 409 `chat_busy` always: the API rejects
+    before doing anything. Network errors, timeouts and 5xx only when repeating the request is
+    harmless."""
     if attempt >= max_retries:
         return False
     if error.status == 429:
+        return True
+    # The chat is finishing another turn: refused before anything happened, like a 429, and the
+    # API says when to try again. A turn whose stream just ended can hold the chat a moment longer.
+    if error.status == 409 and error.code == "chat_busy":
         return True
     return request.idempotent and (
         isinstance(error, APIConnectionError) or (error.status or 0) in RETRYABLE_STATUS

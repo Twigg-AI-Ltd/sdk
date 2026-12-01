@@ -6,12 +6,13 @@ import pytest
 from twigg import (
     APIConnectionError,
     APITimeoutError,
+    ConflictError,
     RateLimitError,
     RequestOptions,
     ServiceUnavailableError,
 )
 
-from .helpers import RUN, api_error, json_response, run_record, setup
+from .helpers import CHAT, RUN, api_error, json_response, run_record, setup, sse_response, text_turn
 
 
 def test_retries_a_read_after_a_503() -> None:
@@ -49,6 +50,27 @@ def test_retries_a_publish_after_a_429() -> None:
     api.reply(api_error(429, "rate_limited"), json_response(version))
     assert twigg.config.instructions.publish(body="Be brief.").id == "v2"
     assert len(api.requests) == 2
+
+
+def test_retries_a_turn_refused_because_the_chat_is_busy() -> None:
+    twigg, api, sleeps = setup()
+    api.reply(
+        json_response(
+            {"error": {"code": "chat_busy", "message": "busy"}}, 409, {"retry-after": "1"}
+        ),
+        sse_response(text_turn("Hi")),
+    )
+    assert twigg.chat(CHAT).send("Hello", model="m").text == "Hi"
+    assert sleeps == [1.0]
+    assert len(api.requests) == 2
+
+
+def test_does_not_retry_other_conflicts() -> None:
+    twigg, api, _ = setup()
+    api.reply(api_error(409, "external_id_namespace_mismatch"))
+    with pytest.raises(ConflictError):
+        twigg.chat(CHAT).send("Hello", model="m")
+    assert len(api.requests) == 1
 
 
 def test_honours_retry_after_in_seconds() -> None:
