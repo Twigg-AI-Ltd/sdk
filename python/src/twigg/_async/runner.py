@@ -20,7 +20,7 @@ from .._shared.tools import (
     result_fields,
     to_approval,
 )
-from ..errors import StreamError
+from ..errors import ConflictError, NotFoundError, StreamError
 from ._support import Lock, call_tool, gather_limited, try_acquire
 
 if TYPE_CHECKING:
@@ -275,6 +275,23 @@ class AsyncToolRunner:
         its result."""
         chats = self._responses._chats
         options = self._stream_options.get("options")
+        # Resuming runs tools before anything reaches the API, whose namespace check guards
+        # writes. So when the request names a namespace, the chat must be in it before a tool
+        # can run: otherwise a chat id from someone else's namespace would run their calls here.
+        create: Mapping[str, Any] = self._request.get("chat") or {}
+        namespace: str | None = create.get("namespace")
+        if namespace is not None:
+            try:
+                held = await chats._get_at(self._chat, None, options)
+            except NotFoundError:
+                held = None
+            if held is not None and held.namespace != namespace:
+                raise ConflictError(
+                    "This chat belongs to another namespace, so its tool calls cannot be"
+                    " resumed here.",
+                    code="external_id_namespace_mismatch",
+                    status=409,
+                )
         pending = await chats._pending_tool_calls_at(self._chat, options)
         by_id = {call.id: call for call in pending}
         decisions: dict[str, ToolApproval] = {}

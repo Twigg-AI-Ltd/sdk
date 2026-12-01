@@ -5,7 +5,7 @@ import {
   ServiceUnavailableError,
   TimeoutError,
 } from "../src/index.js";
-import { apiError, json, setup } from "./helpers.js";
+import { apiError, ids, json, setup, sseResponse, textTurn } from "./helpers.js";
 
 describe("retries", () => {
   it("retries a read after a 503 and succeeds", async () => {
@@ -38,6 +38,27 @@ describe("retries", () => {
       twigg.config.instructions.publish({ mode: "append", body: "Be brief." }),
     ).resolves.toEqual({ id: "v2" });
     expect(api.requests).toHaveLength(2);
+  });
+
+  it("retries a turn refused because the chat is still finishing the last one", async () => {
+    const { twigg, api, sleeps } = setup();
+    api.reply(
+      json({ error: { code: "chat_busy", message: "busy" } }, 409, { "retry-after": "1" }),
+      sseResponse(textTurn("Hi")),
+    );
+    const result = await twigg.chat(ids.chat).send("Hello", { model: "m" });
+    expect(result.text).toBe("Hi");
+    expect(sleeps).toEqual([1000]);
+    expect(api.requests).toHaveLength(2);
+  });
+
+  it("does not retry other conflicts", async () => {
+    const { twigg, api } = setup();
+    api.reply(apiError(409, "external_id_namespace_mismatch"));
+    await expect(twigg.chat(ids.chat).send("Hello", { model: "m" })).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(api.requests).toHaveLength(1);
   });
 
   it("honours Retry-After in seconds", async () => {

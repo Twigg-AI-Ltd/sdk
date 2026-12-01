@@ -1,5 +1,6 @@
 // The tool loop: stream a turn, run the tools it asks for, submit their results, repeat until the
 // model answers without asking for more.
+import { ConflictError, TwiggError } from "../errors.js";
 import type { ChatRef } from "../resources/chats.js";
 import type { ResponseRequest, Responses } from "../resources/responses.js";
 import type { ResponseStream, StreamEvent, StreamOptions } from "../streaming/response-stream.js";
@@ -261,6 +262,21 @@ export class ToolRunner implements AsyncIterable<ToolRunEvent> {
     run: (call: ToolCall, origin: CallOrigin) => Promise<ToolResultPart>,
   ): Promise<ToolResultPart[]> {
     const chats = this.responses.chats;
+    // Resuming runs tools before anything reaches the API, whose namespace check guards writes.
+    // So when the request names a namespace, the chat must be in it before a tool can run:
+    // otherwise a chat id from someone else's namespace would run their pending calls here.
+    const namespace = this.request.chat?.namespace;
+    if (namespace !== undefined && namespace !== null) {
+      const held = await chats.getAt(this.chat, {}, this.options).catch((error: unknown) => {
+        if (error instanceof TwiggError && error.status === 404) return undefined;
+        throw error;
+      });
+      if (held && (held.namespace ?? null) !== namespace)
+        throw new ConflictError(
+          "This chat belongs to another namespace, so its tool calls cannot be resumed here.",
+          { status: 409, code: "external_id_namespace_mismatch" },
+        );
+    }
     const pending = await chats.pendingToolCallsAt(this.chat, this.options);
     const byId = new Map(pending.map((call) => [call.id, call]));
     const decisions = new Map<string, ToolApproval>();

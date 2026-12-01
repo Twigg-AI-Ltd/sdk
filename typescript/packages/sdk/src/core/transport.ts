@@ -199,6 +199,9 @@ export function shouldRetry(
 ): boolean {
   if (attempt >= maxRetries) return false;
   if (error.status === 429) return true;
+  // The chat is finishing another turn: refused before anything happened, like a 429, and the
+  // API says when to try again. A turn whose stream just ended can hold the chat a moment longer.
+  if (error.status === 409 && error.code === "chat_busy") return true;
   return (
     request.idempotent &&
     (error instanceof ConnectionError || RETRYABLE_STATUS.has(error.status ?? 0))

@@ -6,6 +6,7 @@ import pytest
 from pydantic import BaseModel
 
 from twigg import (
+    ConflictError,
     Tool,
     ToolApproval,
     ToolContext,
@@ -441,6 +442,77 @@ def test_resume_runs_the_other_calls_and_keeps_client_answers_in_call_order() ->
     ).final()
     sent = [(p["tool_use_id"], p["text"]) for p in api.body(2)["input"]]
     assert sent == [("t2", "yes"), ("t1", "contents of a"), ("t3", "deleted b")]
+
+
+def test_resume_refuses_a_chat_outside_the_requests_namespace_before_running() -> None:
+    ran: list[str] = []
+
+    @tool(name="delete_file", needs_approval=True)
+    def delete(path: str) -> str:
+        ran.append(path)
+        return ""
+
+    NS = "users/alice"
+    twigg, api, _ = setup()
+    api.reply(
+        json_response(
+            {
+                "id": "0192f0a0-0000-7000-8000-0000000000c9",
+                "external_id": "ext-1",
+                "namespace": NS,
+                "title": None,
+                "description": None,
+                "length": 2,
+                "user_metadata": {},
+                "created_at": "2026-10-14T10:00:00Z",
+                "updated_at": "2026-10-14T10:00:00Z",
+            }
+        )
+    )
+    runner = twigg.responses.run_tools_by_external_id(
+        "ext-1",
+        model="m",
+        input=[],
+        tools=[delete],
+        chat={"namespace": "users/mallory"},
+        approvals=[ToolApproval("t2", True)],
+    )
+    with pytest.raises(ConflictError) as raised:
+        runner.final()
+    assert raised.value.code == "external_id_namespace_mismatch"
+    assert ran == []
+    assert api.paths() == ["/api/v1/chats/external/ext-1"]
+
+
+def test_resume_carries_on_for_a_chat_in_the_requests_namespace() -> None:
+    NS = "users/alice"
+    twigg, api, _ = setup()
+    api.reply(
+        json_response(
+            {
+                "id": "0192f0a0-0000-7000-8000-0000000000c9",
+                "external_id": "ext-1",
+                "namespace": NS,
+                "title": None,
+                "description": None,
+                "length": 2,
+                "user_metadata": {},
+                "created_at": "2026-10-14T10:00:00Z",
+                "updated_at": "2026-10-14T10:00:00Z",
+            }
+        ),
+        history(PROMPT, call_part("t2", "delete_file", '{"path":"b"}')),
+        answer_turn("ok"),
+    )
+    twigg.responses.run_tools_by_external_id(
+        "ext-1",
+        model="m",
+        input=[],
+        tools=[delete_file],
+        chat={"namespace": NS},
+        approvals=[ToolApproval("t2", False)],
+    ).final()
+    assert api.paths()[-1] == "/api/v1/chats/external/ext-1/responses"
 
 
 def test_resume_refuses_a_decision_for_a_call_not_pending() -> None:
