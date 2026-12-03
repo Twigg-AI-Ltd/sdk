@@ -235,7 +235,7 @@ const readFile = tool({
 });
 
 const outcome = await chat.runTools("Summarise the billing module", { tools: [readFile] }).final();
-console.log(outcome.result.text, outcome.turns.length);
+console.log(outcome.text, outcome.turns.length);
 ```
 <!-- /docs:tools -->
 
@@ -444,8 +444,21 @@ Every failure is a `TwiggError` carrying the API's `status`, `code`, `message`, 
 `RateLimitError`, `UpstreamError`, `ServiceUnavailableError`, `StreamError` (a failure after the
 stream opened), and `ConnectionError` / `TimeoutError` for failures with no response.
 
-A chat already running a turn raises `ConflictError` with `code` `chat_busy`; wait
-`details.retry_after_secs` seconds (also sent as `Retry-After`) and send again.
+A chat already running a turn answers 409 `chat_busy` with `Retry-After`. The client waits and
+sends again within `maxRetries`, and raises `ConflictError` with that code only if the chat is
+still busy after that.
+
+A turn that fails after it started saved its input in the chat, so do not send the input again.
+The error's `retryOf` names the failed run; retry it with an empty input:
+
+```ts
+try {
+  await chat.send("Summarise the report");
+} catch (error) {
+  if (error instanceof TwiggError && error.retryOf) await chat.retry(error.retryOf).final();
+  else throw error;
+}
+```
 
 ## Retries and timeouts
 

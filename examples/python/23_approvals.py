@@ -24,4 +24,4 @@ for call in first.approval_requests:
 
 # Nothing new to say: the resumed loop answers the pending calls and carries on.
 second = chat.run_tools([], tools=[delete_file], approvals=approvals).final()
-print(second.result.text)
+print(second.text)

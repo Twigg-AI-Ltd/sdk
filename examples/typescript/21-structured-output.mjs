@@ -42,5 +42,5 @@ const weather = tool({
 const outcome = await chat
   .runTools("Tell me a joke.", { tools: [weather], tool_choice: { type: "tool", name: "weather" } })
   .final();
-console.log(outcome.result.text, outcome.result.warnings.map((w) => w.code));
+console.log(outcome.text, outcome.result.warnings.map((w) => w.code));
 await chat.delete();

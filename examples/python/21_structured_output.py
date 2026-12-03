@@ -43,5 +43,5 @@ def weather(city: str) -> str:
 outcome = chat.run_tools(
     "Tell me a joke.", tools=[weather], tool_choice={"type": "tool", "name": "weather"}
 ).final()
-print(outcome.result.text, [w.code for w in outcome.result.warnings])
+print(outcome.text, [w.code for w in outcome.result.warnings])
 chat.delete()

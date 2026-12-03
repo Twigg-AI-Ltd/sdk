@@ -42,4 +42,4 @@ for _ in range(3):
     ]
     outcome = chat.run_tools(answers, tools=[ask_user]).final()
 
-print(outcome.result.text)
+print(outcome.text)

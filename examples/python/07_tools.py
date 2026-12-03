@@ -18,5 +18,5 @@ outcome = chat.run_tools(
     "Should I take an umbrella in London and in Lisbon today?", tools=[get_weather]
 ).final()
 
-print(outcome.result.text)
+print(outcome.text)
 print("\nturns:", len(outcome.turns), "stop reason:", outcome.stop_reason)

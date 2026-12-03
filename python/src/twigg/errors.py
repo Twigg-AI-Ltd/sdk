@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import typing
 from typing import Any
 
 
@@ -29,6 +30,15 @@ class TwiggError(Exception):
         self.status = status
         self.hint = hint
         self.details = details
+        retry_of: object = (
+            typing.cast("dict[str, object]", details).get("retry_of")
+            if isinstance(details, dict)
+            else None
+        )
+        #: A failed turn's run, from `details.retry_of`. The turn's input is already saved in the
+        #: chat, so retry with `chat.retry(error.retry_of)` (an empty input) rather than sending
+        #: it again.
+        self.retry_of: str | None = retry_of if isinstance(retry_of, str) else None
 
 
 class BadRequestError(TwiggError):
@@ -56,8 +66,9 @@ class ConflictError(TwiggError):
 
 
 class IdempotencyConflictError(ConflictError):
-    """409: this idempotency key already started a run. The API does not replay that run's
-    stream; `responses.stream` recovers its result instead, unless recovery is off."""
+    """409: this idempotency key already started a run that is still going, or was sent with
+    different input. (A finished run with the same input is replayed by the API instead.)
+    `responses.stream` recovers the run's result, unless recovery is off."""
 
     def __init__(self, message: str, *, original_run_id: str, **kwargs: Any) -> None:
         super().__init__(message, **kwargs)

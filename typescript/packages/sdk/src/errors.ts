@@ -18,6 +18,11 @@ export class TwiggError extends Error {
   readonly code: string;
   readonly hint: string | null;
   readonly details: unknown;
+  /**
+   * A failed turn's run, from `details.retry_of`. The turn's input is already saved in the chat,
+   * so retry with `chat.retry(error.retryOf)` (an empty input) rather than sending it again.
+   */
+  readonly retryOf: string | undefined;
 
   constructor(message: string, init: TwiggErrorInit) {
     super(message, init.cause === undefined ? undefined : { cause: init.cause });
@@ -25,6 +30,8 @@ export class TwiggError extends Error {
     this.code = init.code;
     this.hint = init.hint ?? null;
     this.details = init.details;
+    const retryOf = (init.details as { retry_of?: unknown } | null | undefined)?.retry_of;
+    this.retryOf = typeof retryOf === "string" ? retryOf : undefined;
   }
 }
 
@@ -53,8 +60,9 @@ export class ConflictError extends TwiggError {
   override name = "ConflictError";
 }
 /**
- * 409: this idempotency key already started a run. The API does not replay that run's stream;
- * `responses.create` recovers its result instead, unless recovery is off.
+ * 409: this idempotency key already started a run that is still going, or was sent with different
+ * input. (A finished run with the same input is replayed by the API instead.) `responses.create`
+ * recovers the run's result, unless recovery is off.
  */
 export class IdempotencyConflictError extends ConflictError {
   override name = "IdempotencyConflictError";

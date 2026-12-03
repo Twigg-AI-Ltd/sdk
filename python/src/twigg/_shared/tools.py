@@ -291,3 +291,8 @@ class ToolRunResult:
     #: With `awaiting_approval`, the calls waiting for a decision; otherwise empty. None of the
     #: step's calls ran: resume with `run_tools(..., approvals=...)`.
     approval_requests: list[ToolCall] = field(default_factory=lambda: list[ToolCall]())
+
+    @property
+    def text(self) -> str:
+        """The last turn's text: `result.text`, here so a loop reads like a single turn."""
+        return self.result.text
