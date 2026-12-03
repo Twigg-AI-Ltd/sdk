@@ -73,6 +73,8 @@ export type ToolRunEvent =
   | { type: "approval_request"; iteration: number; calls: ToolCall[] };
 
 export interface ToolRunResult {
+  /** The last turn's text: `result.text`, here so a loop reads like a single turn. */
+  text: string;
   /** The last turn's result. */
   result: ResponseResult;
   /** Every turn, in order. */
@@ -201,6 +203,7 @@ export class ToolRunner implements AsyncIterable<ToolRunEvent> {
         continue;
       }
       const end = (stopReason: ToolRunResult["stopReason"], approvalRequests: ToolCall[] = []) => ({
+        text: result.text,
         result,
         turns,
         stopReason,

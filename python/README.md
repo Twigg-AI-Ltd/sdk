@@ -220,7 +220,7 @@ def read_file(path: str) -> str:
 
 
 outcome = chat.run_tools("Summarise the billing module", tools=[read_file]).final()
-print(outcome.stop_reason, outcome.result.text)
+print(outcome.stop_reason, outcome.text)
 ```
 <!-- /docs:tools -->
 
@@ -374,8 +374,21 @@ Every failure is a `TwiggError` carrying the API's `status`, `code`, `message`, 
 `TimeoutError`. A response the SDK cannot read raises `TwiggError` with
 `code="invalid_response"`.
 
-A chat already running a turn raises `ConflictError` with `code` `"chat_busy"`; wait
-`details["retry_after_secs"]` seconds (also sent as `Retry-After`) and send again.
+A chat already running a turn answers 409 `chat_busy` with `Retry-After`. The client waits and
+sends again within `max_retries`, and raises `ConflictError` with that code only if the chat is
+still busy after that.
+
+A turn that fails after it started saved its input in the chat, so do not send the input again.
+The error's `retry_of` names the failed run; retry it with an empty input:
+
+```python
+try:
+    chat.send("Summarise the report")
+except TwiggError as error:
+    if not error.retry_of:
+        raise
+    chat.retry(error.retry_of).final()
+```
 
 ## Forward compatibility
 
