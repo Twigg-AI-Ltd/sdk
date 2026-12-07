@@ -393,7 +393,7 @@
           "$ref": "#/$defs/ToolName"
         },
         "strict": {
-          "description": "Ask the provider to guarantee the tool call validates against the schema.\n\n`None` means the customer did not say, which is distinct from `false`:\nthe providers' own defaults differ, and translating an unstated\npreference into an explicit `false` would silently opt a customer out of\na guarantee they never declined. Dropped when targeting Google, which has\nno equivalent.",
+          "description": "Ask the provider to guarantee the tool call validates against the schema.\n\n`null` means the customer did not say, which is distinct from `false`:\nthe providers' own defaults differ, and translating an unstated\npreference into an explicit `false` would silently opt a customer out of\na guarantee they never declined. Dropped when targeting Google, which has\nno equivalent.",
           "type": [
             "boolean",
             "null"
@@ -446,7 +446,7 @@
             },
             {
               "$ref": "#/$defs/Truncation",
-              "description": "Replaces the matched `result` treatment on a part flagged `is_error`.\n`None` means errors follow the ordinary rule.\n\nWorth its own knob because failures split the customer base cleanly: for\none, a stack trace is the most valuable thing in the history; for the\nnext, it is a retry loop's worth of noise."
+              "description": "Replaces the matched `result` treatment on a part flagged `is_error`.\n`null` means errors follow the ordinary rule.\n\nWorth its own knob because failures split the customer base cleanly: for\none, a stack trace is the most valuable thing in the history; for the\nnext, it is a retry loop's worth of noise."
             }
           ]
         },
