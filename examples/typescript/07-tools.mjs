@@ -24,5 +24,5 @@ const outcome = await chat
   .runTools("Should I take an umbrella in London and in Lisbon today?", { tools: [getWeather] })
   .final();
 
-console.log(outcome.result.text);
+console.log(outcome.text);
 console.log("\nturns:", outcome.turns.length, "stop reason:", outcome.stopReason);

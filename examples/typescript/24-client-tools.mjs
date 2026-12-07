@@ -36,4 +36,4 @@ for (let rounds = 0; outcome.stopReason === "unhandled_tool_calls" && rounds < 3
   }));
   outcome = await chat.runTools(answers, { tools: [askUser] }).final();
 }
-console.log(outcome.result.text);
+console.log(outcome.text);

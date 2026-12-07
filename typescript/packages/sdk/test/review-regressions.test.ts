@@ -1,5 +1,6 @@
 // One test per finding from the first code review, so none can come back unnoticed.
 import { describe, expect, it } from "vitest";
+import { errorFromResponse } from "../src/errors.js";
 import { tool } from "../src/index.js";
 import { MockTwigg, streamBuilder } from "../src/testing/index.js";
 import { doneEvent, ids, json, runEvent, setup, sseResponse, sseText } from "./helpers.js";
@@ -155,5 +156,32 @@ describe("tool loop idempotency keys", () => {
       .map((c) => (c.body as { idempotency_key: string }).idempotency_key);
     expect(keys).toEqual(["job-0", "job-1"]);
     for (const key of keys) expect(key).toMatch(/^[A-Za-z0-9._~-]+$/);
+  });
+});
+
+describe("findings from the API stress test", () => {
+  it("a tool loop's text is on the outcome, as it is on a single turn", async () => {
+    const echo = tool({ name: "echo", inputSchema: { type: "object" }, run: () => "ok" });
+    const twigg = new MockTwigg().respond(
+      streamBuilder().toolCall("echo").done(),
+      streamBuilder().text("all done").done(),
+    );
+    const chat = await twigg.chats.open({}, model);
+    const outcome = await chat.runTools("go", { tools: [echo] }).final();
+    expect(outcome.text).toBe("all done");
+    expect(outcome.text).toBe(outcome.result.text);
+  });
+
+  it("a failed turn's error names the run to retry", () => {
+    const body = JSON.stringify({
+      error: {
+        code: "internal_error",
+        message: "The turn failed.",
+        details: { run_id: "r1", retry_of: "r1" },
+      },
+    });
+    expect(errorFromResponse(500, "Internal Server Error", body).retryOf).toBe("r1");
+    const plain = JSON.stringify({ error: { code: "not_found", message: "No such chat." } });
+    expect(errorFromResponse(404, "Not Found", plain).retryOf).toBeUndefined();
   });
 });

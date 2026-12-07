@@ -25,4 +25,4 @@ const approvals = first.approvalRequests.map((call) => {
 
 // Nothing new to say: the resumed loop answers the pending calls and carries on.
 const second = await chat.runTools([], { tools: [deleteFile], approvals }).final();
-console.log(second.result.text);
+console.log(second.text);

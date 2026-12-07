@@ -274,3 +274,27 @@ def test_reads_an_external_id_the_specs_pattern_misleads_pydantic_about() -> Non
     twigg, api, _ = setup()
     api.reply(json_response({**chat_summary(1), "external_id": "+447700"}))
     assert twigg.chats.get_by_external_id("+447700").external_id == "+447700"
+
+
+def test_a_tool_loops_text_is_on_the_outcome_as_on_a_single_turn() -> None:
+    @tool
+    def echo() -> str:
+        return "ok"
+
+    twigg, api, _ = setup()
+    api.reply(call_turn([("call-1", "echo", "{}")]), answer_turn("all done"))
+    outcome = twigg.responses.run_tools(CHAT, **ASK, tools=[echo]).final()
+    assert outcome.text == "all done"
+    assert outcome.text == outcome.result.text
+
+
+def test_a_failed_turns_error_names_the_run_to_retry() -> None:
+    from twigg.errors import error_from_response
+
+    body = (
+        '{"error":{"code":"internal_error","message":"The turn failed.",'
+        '"details":{"run_id":"r1","retry_of":"r1"}}}'
+    )
+    assert error_from_response(500, "Internal Server Error", body).retry_of == "r1"
+    plain = '{"error":{"code":"not_found","message":"No such chat."}}'
+    assert error_from_response(404, "Not Found", plain).retry_of is None
