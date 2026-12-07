@@ -139,7 +139,7 @@ class UnknownTruncation(BaseModel):
 
 class ApiKeyUsageGroup(BaseModel):
     """
-    `None` covers events with no key: console-initiated work, and credits.
+    `null` covers events with no key: console-initiated work, and credits.
     """
 
     model_config = ConfigDict(
@@ -162,6 +162,19 @@ class BlockStopEventData(BaseModel):
     model_config = ConfigDict(
         extra="allow",
     )
+
+
+class ChatCreatedWithoutNamespaceWarning(BaseModel):
+    """
+    This request created the chat by external id with no namespace, so no
+    namespace's instructions, tools or budgets apply to it, now or later: a
+    chat's namespace is fixed when it is created.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+    )
+    code: Literal["chat_created_without_namespace"]
 
 
 ChatDescription = TypeAliasType(
@@ -206,7 +219,7 @@ class ChatUsage(BaseModel):
 
 class ChatsDeleted(BaseModel):
     """
-    What [`delete_subtree`] deleted.
+    How many chats a namespace delete removed.
     """
 
     model_config = ConfigDict(
@@ -571,6 +584,23 @@ class JsonSchemaSpec(BaseModel):
     """
 
 
+class MaxTokensRaisedWarning(BaseModel):
+    """
+    `max_tokens` was below the smallest output ceiling the provider accepts
+    (OpenAI refuses fewer than 16), so the ceiling sent was raised to that
+    minimum rather than the turn failing. The answer may be up to `applied`
+    tokens long.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+    )
+    applied: Annotated[int, Field(ge=0)]
+    code: Literal["max_tokens_raised"]
+    model: str
+    requested: Annotated[int, Field(ge=0)]
+
+
 ModelRef = TypeAliasType("ModelRef", Annotated[str, Field(examples=["gpt-6-luna"], min_length=1)])
 """
 A catalogue model name, such as `gpt-6-luna`, or a catalogue model UUID.
@@ -638,7 +668,7 @@ class NamespacePage(BaseModel):
 
 class NamespaceUsageGroup(BaseModel):
     """
-    `None` is the org-global scope — chats created without a namespace — not
+    `null` is the org-global scope — chats created without a namespace — not
     an unknown one.
     """
 
@@ -756,7 +786,7 @@ class ReasoningCannotBeDisabledWarning(BaseModel):
     Reasoning was switched **off** and the provider has no way to express
     that, so thinking remained enabled.
 
-    The mirror of [`ReasoningNotSupported`](Self::ReasoningNotSupported), and
+    The mirror of `ReasoningNotSupported`, and
     the reason it is a warning rather than something to swallow: the customer
     gets more than they asked for *and is billed for it*. The Responses API
     has no "off" every vendor behind it accepts — the candidates are
@@ -1109,7 +1139,7 @@ class Usage(BaseModel):
     """
     reasoning_tokens: Annotated[int, Field(ge=0)]
     """
-    The thinking share of [`Self::output_tokens`]. **A subset, not an
+    The thinking share of `output_tokens`. **A subset, not an
     addition** — reported for visibility, never summed into the total.
     """
 
@@ -1216,6 +1246,12 @@ class WarningConfigWarning9(ProviderKeyFellThroughWarning, WarningConfigWarning1
     )
 
 
+class WarningConfigWarning12(ChatCreatedWithoutNamespaceWarning, WarningConfigWarning1):
+    model_config = ConfigDict(
+        extra="allow",
+    )
+
+
 class WarningTranslationWarning1(BaseModel):
     model_config = ConfigDict(
         extra="allow",
@@ -1254,6 +1290,12 @@ class WarningTranslationWarning9(ToolChoiceDowngradedWarning, WarningTranslation
 
 
 class WarningTranslationWarning10(StructuredOutputUnsupportedWarning, WarningTranslationWarning1):
+    model_config = ConfigDict(
+        extra="allow",
+    )
+
+
+class WarningTranslationWarning11(MaxTokensRaisedWarning, WarningTranslationWarning1):
     model_config = ConfigDict(
         extra="allow",
     )
@@ -1476,7 +1518,7 @@ class ContextBudgetResolvedAtWarning(BaseModel):
 
 class CreateChatRequest(BaseModel):
     """
-    Body for [`create`]. Every field is optional — the minimum viable request is
+    Every field is optional — the minimum viable request is
     `{}`, which opens a chat in the org's default scope with no labels.
 
     The org is deliberately absent: it comes off the authenticated key, so a
@@ -1894,7 +1936,7 @@ class RunInspection(BaseModel):
     completed_at: AwareDatetime | None
     cost: str | None
     """
-    What it was charged, once settled. `None` covers both "still running" and
+    What it was charged, once settled. `null` covers both "still running" and
     "finished but not yet settled" — a sweep may be seconds or hours behind,
     and the two are the same fact to a reader: no charge has landed yet.
     """
@@ -1945,7 +1987,7 @@ class RunInspection(BaseModel):
 
 class RunSummary(BaseModel):
     """
-    One run in a chat's run listing: [`RunInspection`] without the chat it
+    One run in a chat's run listing: `RunInspection` without the chat it
     belongs to, which the path already names, and without the manifest, which
     can be large. `GET /api/v1/runs/{id}` has both.
     """
@@ -2019,6 +2061,21 @@ class ToolCallBlockStart(BaseModel):
     tool_use_id: str
 
 
+class ToolCallsClosedUnansweredWarning(BaseModel):
+    """
+    This submission left tool calls unanswered, so they were closed with a
+    note that their outcome is unknown. Legal, and how a chat moves on from a
+    tool loop it abandons, but also exactly what a client that forgot one
+    result in a parallel batch looks like.
+    """
+
+    model_config = ConfigDict(
+        extra="allow",
+    )
+    code: Literal["tool_calls_closed_unanswered"]
+    tool_use_ids: list[str]
+
+
 class ToolDefinition(BaseModel):
     """
     A named tool with a description and JSON Schema parameters. Parameters must be a valid schema describing an object; external schema references are not supported.
@@ -2034,7 +2091,7 @@ class ToolDefinition(BaseModel):
     """
     Ask the provider to guarantee the tool call validates against the schema.
 
-    `None` means the customer did not say, which is distinct from `false`:
+    `null` means the customer did not say, which is distinct from `false`:
     the providers' own defaults differ, and translating an unstated
     preference into an explicit `false` would silently opt a customer out of
     a guarantee they never declined. Dropped when targeting Google, which has
@@ -2060,8 +2117,8 @@ class ToolFieldDroppedWarning(BaseModel):
 class ToolSchemaResponse(ConfigVersionResponse):
     """
     One tool-bundle version with its definitions — the single-version shape, the
-    sibling of [`InstructionResponse`]. The history endpoint returns bare
-    [`ConfigVersionResponse`]s, because definitions are sealed and listing them
+    sibling of `InstructionResponse`. The history endpoint returns bare
+    `ConfigVersionResponse`s, because definitions are sealed and listing them
     would be a fetch and a decrypt per row.
     """
 
@@ -2083,6 +2140,7 @@ TranslationWarning = TypeAliasType(
         | Annotated[ForeignArtifactsStrippedWarning, Tag("foreign_artifacts_stripped")]
         | Annotated[ToolChoiceDowngradedWarning, Tag("tool_choice_downgraded")]
         | Annotated[StructuredOutputUnsupportedWarning, Tag("structured_output_unsupported")]
+        | Annotated[MaxTokensRaisedWarning, Tag("max_tokens_raised")]
         | Annotated[UnknownTranslationWarning, Tag("__unknown__")],
         _tagged(
             "code",
@@ -2096,6 +2154,7 @@ TranslationWarning = TypeAliasType(
                 "foreign_artifacts_stripped",
                 "tool_choice_downgraded",
                 "structured_output_unsupported",
+                "max_tokens_raised",
             ),
         ),
     ],
@@ -2147,7 +2206,7 @@ class TruncationOver(BaseModel):
 
 class UpdateChatRequest(BaseModel):
     """
-    Body for [`update`]. Every field is optional, and a field left out is left
+    Every field is optional, and a field left out is left
     alone.
 
     `title` and `description` sent as `null` or `""` are removed, the same
@@ -2167,11 +2226,7 @@ class UpdateChatRequest(BaseModel):
 class UsageRow(UsageTotals):
     """
     One row of a report: an optional bucket, an optional group, and the measures.
-
-    Both are `Option` because the same row type serves all four query shapes, and
-    which of them are populated is a property of the query rather than of the
-    row — the report echoes the query shape beside the rows so a reader never has
-    to infer it.
+    Which of the two are present depends on the query's `bin` and `group_by`.
     """
 
     model_config = ConfigDict(
@@ -2202,6 +2257,12 @@ class WarningConfigWarning4(GlobalToolsReplacedWarning, WarningConfigWarning1):
 
 
 class WarningConfigWarning6(ContextBudgetResolvedAtWarning, WarningConfigWarning1):
+    model_config = ConfigDict(
+        extra="allow",
+    )
+
+
+class WarningConfigWarning11(ToolCallsClosedUnansweredWarning, WarningConfigWarning1):
     model_config = ConfigDict(
         extra="allow",
     )
@@ -2386,7 +2447,7 @@ class HistoryPart(BaseModel):
 
 class ImportChatRequest(BaseModel):
     """
-    Body for [`import`].
+    The request body.
     """
 
     model_config = ConfigDict(
@@ -2528,7 +2589,7 @@ class PublishContextBudgetRequest(BaseModel):
 class PublishToolsRequest(BaseModel):
     """
     Body for publishing a tool bundle. `definitions` is validated into a
-    [`ToolBundle`] at the boundary, so a malformed bundle is a 422 before the
+    `ToolBundle` at the boundary, so a malformed bundle is a 422 before the
     handler runs.
     """
 
@@ -2590,6 +2651,7 @@ class TranslationWarningsEventData(BaseModel):
         | WarningTranslationWarning8
         | WarningTranslationWarning9
         | WarningTranslationWarning10
+        | WarningTranslationWarning11
     ]
 
 
@@ -2692,6 +2754,8 @@ class ConfigWarningsEventData(BaseModel):
         | WarningConfigWarning8
         | WarningConfigWarning9
         | WarningConfigWarning10
+        | WarningConfigWarning11
+        | WarningConfigWarning12
     ]
 
 
@@ -2750,9 +2814,9 @@ class CreateResponseRequest(BaseModel):
     content, the text concatenated, the pending tool calls with their
     arguments, usage and cost. Errors are then HTTP statuses throughout,
     including failures after the turn started, which carry `details.run_id`.
-    With `false`, reusing an `idempotency_key` whose run finished, with the
-    same `input`, returns that run's result again, with `replayed: true`,
-    instead of a 409. Send a key with every non-streaming request: a turn
+    Reusing an `idempotency_key` whose run finished, with the same `input`,
+    returns that run again instead of a 409: with `false`, its result with
+    `replayed: true`; streaming, its blocks and `done`. Send a key with every non-streaming request: a turn
     that outlasts the request returns `504 response_timeout`, and only a key
     makes retrying it safe.
     """
@@ -2836,7 +2900,7 @@ class ResolvedBudget(BaseModel):
     """
     The budget half of a resolution.
 
-    Separate from [`ResolvedConfig`] because it is resolved at a different moment
+    Separate from `ResolvedConfig` because it is resolved at a different moment
     and over one axis more: config resolution answers "what is configured for
     this namespace", which a customer can ask without naming a model, while a
     budget is resolved over namespace *and* model and only means something once a
@@ -2879,6 +2943,8 @@ class ResolvedBudget(BaseModel):
             | Annotated[ProviderKeyPausedWarning, Tag("provider_key_paused")]
             | Annotated[ProviderKeyFellThroughWarning, Tag("provider_key_fell_through")]
             | Annotated[ModelRoutedWarning, Tag("model_routed")]
+            | Annotated[ToolCallsClosedUnansweredWarning, Tag("tool_calls_closed_unanswered")]
+            | Annotated[ChatCreatedWithoutNamespaceWarning, Tag("chat_created_without_namespace")]
             | Annotated[UnknownConfigWarning, Tag("__unknown__")],
             _tagged(
                 "code",
@@ -2892,6 +2958,8 @@ class ResolvedBudget(BaseModel):
                     "provider_key_paused",
                     "provider_key_fell_through",
                     "model_routed",
+                    "tool_calls_closed_unanswered",
+                    "chat_created_without_namespace",
                 ),
             ),
         ]
@@ -2922,6 +2990,8 @@ class ResponseBody(BaseModel):
         | WarningConfigWarning8
         | WarningConfigWarning9
         | WarningConfigWarning10
+        | WarningConfigWarning11
+        | WarningConfigWarning12
     ]
     content: list[
         Annotated[
@@ -2983,6 +3053,7 @@ class ResponseBody(BaseModel):
         | WarningTranslationWarning8
         | WarningTranslationWarning9
         | WarningTranslationWarning10
+        | WarningTranslationWarning11
     ]
     usage: Usage
 
@@ -3246,7 +3317,7 @@ class RetentionRules(BaseModel):
     whose entire point is that there is one.
 
     Hoisted out of the tool section when prose truncation arrived: the
-    alternative was a second identical field on [`TextRules`], which is how a
+    alternative was a second identical field on `TextRules`, which is how a
     shared metric quietly becomes two that drift.
     """
     version: Annotated[int, Field(ge=0)]
@@ -3274,7 +3345,7 @@ class DefaultPoliciesResponse(BaseModel):
 class PublishRetentionPolicyRequest(BaseModel):
     """
     Body for publishing a retention policy. `rules` is validated into
-    [`RetentionRules`] at the boundary, so an unreachable rule, a truncation that
+    `RetentionRules` at the boundary, so an unreachable rule, a truncation that
     could never cut anything, or an unknown schema version is a 422 before the
     handler runs.
 
@@ -3305,7 +3376,7 @@ class ResolvedConfig(BaseModel):
     """
     instructions: str | None = None
     """
-    `None` when neither scope has an active instruction — distinct from an
+    `null` when neither scope has an active instruction — distinct from an
     empty string, which would be an instruction that says nothing.
     """
     namespace: Namespace | None = None
@@ -3334,6 +3405,8 @@ class ResolvedConfig(BaseModel):
             | Annotated[ProviderKeyPausedWarning, Tag("provider_key_paused")]
             | Annotated[ProviderKeyFellThroughWarning, Tag("provider_key_fell_through")]
             | Annotated[ModelRoutedWarning, Tag("model_routed")]
+            | Annotated[ToolCallsClosedUnansweredWarning, Tag("tool_calls_closed_unanswered")]
+            | Annotated[ChatCreatedWithoutNamespaceWarning, Tag("chat_created_without_namespace")]
             | Annotated[UnknownConfigWarning, Tag("__unknown__")],
             _tagged(
                 "code",
@@ -3347,6 +3420,8 @@ class ResolvedConfig(BaseModel):
                     "provider_key_paused",
                     "provider_key_fell_through",
                     "model_routed",
+                    "tool_calls_closed_unanswered",
+                    "chat_created_without_namespace",
                 ),
             ),
         ]

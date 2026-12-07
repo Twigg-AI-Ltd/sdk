@@ -27,7 +27,7 @@
         "type": "string"
       },
       "ApiKeyUsageGroup": {
-        "description": "`None` covers events with no key: console-initiated work, and credits.",
+        "description": "`null` covers events with no key: console-initiated work, and credits.",
         "properties": {
           "api_key_id": {
             "oneOf": [
@@ -555,6 +555,21 @@
         ],
         "type": "object"
       },
+      "ChatCreatedWithoutNamespaceWarning": {
+        "description": "This request created the chat by external id with no namespace, so no\nnamespace's instructions, tools or budgets apply to it, now or later: a\nchat's namespace is fixed when it is created.",
+        "properties": {
+          "code": {
+            "enum": [
+              "chat_created_without_namespace"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
       "ChatDescription": {
         "maxLength": 200,
         "minLength": 1,
@@ -758,7 +773,7 @@
         "type": "object"
       },
       "ChatsDeleted": {
-        "description": "What [`delete_subtree`] deleted.",
+        "description": "How many chats a namespace delete removed.",
         "properties": {
           "deleted": {
             "description": "Live chats deleted by this call. Chats already deleted are not counted.",
@@ -912,7 +927,7 @@
               },
               {
                 "$ref": "#/components/schemas/ConfigMode",
-                "description": "How this version combines with the org-global one — `None` for the two\nsurfaces that do not combine at all (retention policies and context\nbudgets), where a mode would be a field the customer could set and\nnothing would read."
+                "description": "How this version combines with the org-global one — `null` for the two\nsurfaces that do not combine at all (retention policies and context\nbudgets), where a mode would be a field the customer could set and\nnothing would read."
               }
             ]
           },
@@ -944,6 +959,7 @@
         "description": "Something legal but worth saying out loud.",
         "discriminator": {
           "mapping": {
+            "chat_created_without_namespace": "#/components/schemas/ChatCreatedWithoutNamespaceWarning",
             "context_budget_resolved_at": "#/components/schemas/ContextBudgetResolvedAtWarning",
             "global_instruction_replaced": "#/components/schemas/GlobalInstructionReplacedWarning",
             "global_tools_replaced": "#/components/schemas/GlobalToolsReplacedWarning",
@@ -952,6 +968,7 @@
             "provider_key_fell_through": "#/components/schemas/ProviderKeyFellThroughWarning",
             "provider_key_paused": "#/components/schemas/ProviderKeyPausedWarning",
             "retention_policy_overridden": "#/components/schemas/RetentionPolicyOverriddenWarning",
+            "tool_calls_closed_unanswered": "#/components/schemas/ToolCallsClosedUnansweredWarning",
             "tool_shadowed": "#/components/schemas/ToolShadowedWarning"
           },
           "propertyName": "code"
@@ -983,6 +1000,12 @@
           },
           {
             "$ref": "#/components/schemas/ModelRoutedWarning"
+          },
+          {
+            "$ref": "#/components/schemas/ToolCallsClosedUnansweredWarning"
+          },
+          {
+            "$ref": "#/components/schemas/ChatCreatedWithoutNamespaceWarning"
           }
         ]
       },
@@ -1073,7 +1096,7 @@
               },
               {
                 "$ref": "#/components/schemas/Namespace",
-                "description": "The level that supplied it. `None` is the org-global scope."
+                "description": "The level that supplied it. `null` is the org-global scope."
               }
             ]
           },
@@ -1084,7 +1107,7 @@
               },
               {
                 "$ref": "#/components/schemas/ModelId",
-                "description": "`Some` when that level's tag for this model beat its untagged policy."
+                "description": "Present when that level's tag for this model beat its untagged policy."
               }
             ]
           }
@@ -1111,7 +1134,7 @@
                   },
                   {
                     "$ref": "#/components/schemas/ModelId",
-                    "description": "`None` is the scope default, not an untagged leftover."
+                    "description": "`null` is the scope default, not an untagged leftover."
                   }
                 ]
               }
@@ -1126,7 +1149,7 @@
       },
       "CreateChatRequest": {
         "additionalProperties": false,
-        "description": "Body for [`create`]. Every field is optional — the minimum viable request is\n`{}`, which opens a chat in the org's default scope with no labels.\n\nThe org is deliberately absent: it comes off the authenticated key, so a\ncaller cannot open a chat anywhere but their own organisation.",
+        "description": "Every field is optional — the minimum viable request is\n`{}`, which opens a chat in the org's default scope with no labels.\n\nThe org is deliberately absent: it comes off the authenticated key, so a\ncaller cannot open a chat anywhere but their own organisation.",
         "properties": {
           "description": {
             "oneOf": [
@@ -1199,7 +1222,7 @@
               },
               {
                 "$ref": "#/components/schemas/IdempotencyKey",
-                "description": "Prevents a second run for the same key. Org-scoped and honoured for 24 hours.\nLetters, digits and `-._~` only. A key belongs to the input it was first\nsent with; the same key with different input is always refused.\nReusing a key returns HTTP 409 `idempotency_key_reused` with the original\nrun in `details.run_id`; it does not replay the SSE stream. After a dropped\nconnection, inspect that run with GET /api/v1/runs/{run_id} and read chat\nhistory for persisted output. Do not generate a new key merely to retry an\nuncertain submission."
+                "description": "Prevents a second run for the same key. Org-scoped and honoured for 24 hours.\nLetters, digits and `-._~` only. A key belongs to the input it was first\nsent with; the same key with different input is always refused.\nReusing a key with the same input once its run has finished returns that\nrun again without running or charging it: one JSON object with\n`replayed: true` when `stream` is false, or the run's blocks and its `done`\nevent as a stream. Reusing it while the run is still going, or with\ndifferent input, returns HTTP 409 `idempotency_key_reused` with the run in\n`details.run_id`. Do not generate a new key merely to retry an uncertain\nsubmission."
               }
             ]
           },
@@ -1269,7 +1292,7 @@
             ]
           },
           "stream": {
-            "description": "`true` (the default) streams the answer as server-sent events. `false`\nwaits for the turn to finish and returns one JSON object: the ordered\ncontent, the text concatenated, the pending tool calls with their\narguments, usage and cost. Errors are then HTTP statuses throughout,\nincluding failures after the turn started, which carry `details.run_id`.\nWith `false`, reusing an `idempotency_key` whose run finished, with the\nsame `input`, returns that run's result again, with `replayed: true`,\ninstead of a 409. Send a key with every non-streaming request: a turn\nthat outlasts the request returns `504 response_timeout`, and only a key\nmakes retrying it safe.",
+            "description": "`true` (the default) streams the answer as server-sent events. `false`\nwaits for the turn to finish and returns one JSON object: the ordered\ncontent, the text concatenated, the pending tool calls with their\narguments, usage and cost. Errors are then HTTP statuses throughout,\nincluding failures after the turn started, which carry `details.run_id`.\nReusing an `idempotency_key` whose run finished, with the same `input`,\nreturns that run again instead of a 409: with `false`, its result with\n`replayed: true`; streaming, its blocks and `done`. Send a key with every non-streaming request: a turn\nthat outlasts the request returns `504 response_timeout`, and only a key\nmakes retrying it safe.",
             "type": "boolean"
           },
           "system": {
@@ -2117,7 +2140,7 @@
       },
       "ImportChatRequest": {
         "additionalProperties": false,
-        "description": "Body for [`import`].",
+        "description": "The request body.",
         "properties": {
           "chat": {
             "oneOf": [
@@ -2498,6 +2521,37 @@
       "MarkupPercent": {
         "type": "string"
       },
+      "MaxTokensRaisedWarning": {
+        "description": "`max_tokens` was below the smallest output ceiling the provider accepts\n(OpenAI refuses fewer than 16), so the ceiling sent was raised to that\nminimum rather than the turn failing. The answer may be up to `applied`\ntokens long.",
+        "properties": {
+          "applied": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "code": {
+            "enum": [
+              "max_tokens_raised"
+            ],
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "requested": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model",
+          "requested",
+          "applied",
+          "code"
+        ],
+        "type": "object"
+      },
       "MediaCapabilities": {
         "properties": {
           "assistant": {
@@ -2782,7 +2836,7 @@
         "type": "object"
       },
       "NamespaceUsageGroup": {
-        "description": "`None` is the org-global scope — chats created without a namespace — not\nan unknown one.",
+        "description": "`null` is the org-global scope — chats created without a namespace — not\nan unknown one.",
         "properties": {
           "dimension": {
             "enum": [
@@ -2827,7 +2881,7 @@
               },
               {
                 "$ref": "#/components/schemas/Namespace",
-                "description": "The scope the chat's configuration resolves against, fixed when the\nchat is created. On an existing chat it is checked only when sent: a\ndifferent value (including `null` for a namespaced chat) is refused with\n409 `external_id_namespace_mismatch`, and leaving it out skips the check.\n\nTwo layers of `Option` so \"left out\" and \"`null`\" stay distinct; see\n[`NamespaceClaim`](crate::models::domain::NamespaceClaim)."
+                "description": "The scope the chat's configuration resolves against, fixed when the\nchat is created. On an existing chat it is checked only when sent: a\ndifferent value (including `null` for a namespaced chat) is refused with\n409 `external_id_namespace_mismatch`, and leaving it out skips the check."
               }
             ]
           },
@@ -2956,7 +3010,7 @@
               },
               {
                 "$ref": "#/components/schemas/Namespace",
-                "description": "The level it was published at. `None` is org-global."
+                "description": "The level it was published at. `null` is org-global."
               }
             ]
           },
@@ -2967,7 +3021,7 @@
               },
               {
                 "$ref": "#/components/schemas/ModelId",
-                "description": "`Some` when the level's tag for this model won over its untagged\npolicy; `None` when the level's untagged policy is what won."
+                "description": "Present when the level's tag for this model won over its untagged\npolicy; `null` when the level's untagged policy is what won."
               }
             ]
           }
@@ -3043,7 +3097,7 @@
               },
               {
                 "$ref": "#/components/schemas/Namespace",
-                "description": "The scope the paused key belongs to. `None` is org-global."
+                "description": "The scope the paused key belongs to. `null` is org-global."
               }
             ]
           }
@@ -3156,7 +3210,7 @@
       },
       "PublishRetentionPolicyRequest": {
         "additionalProperties": false,
-        "description": "Body for publishing a retention policy. `rules` is validated into\n[`RetentionRules`] at the boundary, so an unreachable rule, a truncation that\ncould never cut anything, or an unknown schema version is a 422 before the\nhandler runs.\n\nNo `mode`: a policy is a complete decision table and is selected whole, so\nthere is nothing to combine and nothing to configure about combining.",
+        "description": "Body for publishing a retention policy. `rules` is validated into\n`RetentionRules` at the boundary, so an unreachable rule, a truncation that\ncould never cut anything, or an unknown schema version is a 422 before the\nhandler runs.\n\nNo `mode`: a policy is a complete decision table and is selected whole, so\nthere is nothing to combine and nothing to configure about combining.",
         "properties": {
           "namespace": {
             "oneOf": [
@@ -3179,7 +3233,7 @@
       },
       "PublishToolsRequest": {
         "additionalProperties": false,
-        "description": "Body for publishing a tool bundle. `definitions` is validated into a\n[`ToolBundle`] at the boundary, so a malformed bundle is a 422 before the\nhandler runs.",
+        "description": "Body for publishing a tool bundle. `definitions` is validated into a\n`ToolBundle` at the boundary, so a malformed bundle is a 422 before the\nhandler runs.",
         "properties": {
           "definitions": {
             "items": {
@@ -3226,7 +3280,7 @@
         "type": "object"
       },
       "ReasoningCannotBeDisabledWarning": {
-        "description": "Reasoning was switched **off** and the provider has no way to express\nthat, so thinking remained enabled.\n\nThe mirror of [`ReasoningNotSupported`](Self::ReasoningNotSupported), and\nthe reason it is a warning rather than something to swallow: the customer\ngets more than they asked for *and is billed for it*. The Responses API\nhas no \"off\" every vendor behind it accepts — the candidates are\nmodel-specific and rejected elsewhere — so omitting the block is the only\nuniversally legal shape, and omitting it means the default applies.\nSilence here would make an explicit `off` look honoured while it quietly\ncosts money on every turn.",
+        "description": "Reasoning was switched **off** and the provider has no way to express\nthat, so thinking remained enabled.\n\nThe mirror of `ReasoningNotSupported`, and\nthe reason it is a warning rather than something to swallow: the customer\ngets more than they asked for *and is billed for it*. The Responses API\nhas no \"off\" every vendor behind it accepts — the candidates are\nmodel-specific and rejected elsewhere — so omitting the block is the only\nuniversally legal shape, and omitting it means the default applies.\nSilence here would make an explicit `off` look honoured while it quietly\ncosts money on every turn.",
         "properties": {
           "code": {
             "enum": [
@@ -3356,7 +3410,7 @@
         "type": "object"
       },
       "ResolvedBudget": {
-        "description": "The budget half of a resolution.\n\nSeparate from [`ResolvedConfig`] because it is resolved at a different moment\nand over one axis more: config resolution answers \"what is configured for\nthis namespace\", which a customer can ask without naming a model, while a\nbudget is resolved over namespace *and* model and only means something once a\nrun has picked one.",
+        "description": "The budget half of a resolution.\n\nSeparate from `ResolvedConfig` because it is resolved at a different moment\nand over one axis more: config resolution answers \"what is configured for\nthis namespace\", which a customer can ask without naming a model, while a\nbudget is resolved over namespace *and* model and only means something once a\nrun has picked one.",
         "properties": {
           "budget": {
             "$ref": "#/components/schemas/ContextBudget",
@@ -3369,7 +3423,7 @@
               },
               {
                 "$ref": "#/components/schemas/ModelId",
-                "description": "The model this was resolved for. `None` asks what an untagged model gets."
+                "description": "The model this was resolved for. `null` asks what an untagged model gets."
               }
             ]
           },
@@ -3380,7 +3434,7 @@
               },
               {
                 "$ref": "#/components/schemas/Namespace",
-                "description": "The scope this was resolved for — what was asked, not what answered.\n[`BudgetSource::Policy::namespace`] is the level that actually supplied\nit, and the two differ whenever a budget is inherited."
+                "description": "The scope this was resolved for — what was asked, not what answered.\n`namespace` is the level that actually supplied\nit, and the two differ whenever a budget is inherited."
               }
             ]
           },
@@ -3409,7 +3463,7 @@
             "description": "Instruction plus bundle, as budgeted against. Summed from the frozen\nper-row estimates rather than recomputed, so it matches what the packer\nwill use."
           },
           "instructions": {
-            "description": "`None` when neither scope has an active instruction — distinct from an\nempty string, which would be an instruction that says nothing.",
+            "description": "`null` when neither scope has an active instruction — distinct from an\nempty string, which would be an instruction that says nothing.",
             "type": [
               "string",
               "null"
@@ -3422,7 +3476,7 @@
               },
               {
                 "$ref": "#/components/schemas/Namespace",
-                "description": "The scope this was resolved for. `None` is org-global."
+                "description": "The scope this was resolved for. `null` is org-global."
               }
             ]
           },
@@ -3821,7 +3875,7 @@
               },
               {
                 "$ref": "#/components/schemas/Namespace",
-                "description": "The level whose policy is in force. `None` is org-global."
+                "description": "The level whose policy is in force. `null` is org-global."
               }
             ]
           }
@@ -3875,7 +3929,7 @@
           },
           "verbatim_within": {
             "$ref": "#/components/schemas/RecencyThreshold",
-            "description": "How recent a payload must be to escape truncation entirely — tool results,\ntool arguments and prose alike.\n\nOne setting for the whole document, deliberately, and the direct\ndescendant of the old `truncate_within_frontier` flag. \"Don't cut the tool\noutput I just received\" is not a per-tool judgement, and giving each\nfamily its own would put three definitions of \"recent\" back in a document\nwhose entire point is that there is one.\n\nHoisted out of the tool section when prose truncation arrived: the\nalternative was a second identical field on [`TextRules`], which is how a\nshared metric quietly becomes two that drift."
+            "description": "How recent a payload must be to escape truncation entirely — tool results,\ntool arguments and prose alike.\n\nOne setting for the whole document, deliberately, and the direct\ndescendant of the old `truncate_within_frontier` flag. \"Don't cut the tool\noutput I just received\" is not a per-tool judgement, and giving each\nfamily its own would put three definitions of \"recent\" back in a document\nwhose entire point is that there is one.\n\nHoisted out of the tool section when prose truncation arrived: the\nalternative was a second identical field on `TextRules`, which is how a\nshared metric quietly becomes two that drift."
           },
           "version": {
             "format": "int32",
@@ -4017,7 +4071,7 @@
             ]
           },
           "cost": {
-            "description": "What it was charged, once settled. `None` covers both \"still running\" and\n\"finished but not yet settled\" — a sweep may be seconds or hours behind,\nand the two are the same fact to a reader: no charge has landed yet.",
+            "description": "What it was charged, once settled. `null` covers both \"still running\" and\n\"finished but not yet settled\" — a sweep may be seconds or hours behind,\nand the two are the same fact to a reader: no charge has landed yet.",
             "type": [
               "string",
               "null"
@@ -4063,7 +4117,7 @@
               },
               {
                 "$ref": "#/components/schemas/Namespace",
-                "description": "The scope the run's configuration resolved against. `None` is org-global."
+                "description": "The scope the run's configuration resolved against. `null` is org-global."
               }
             ]
           },
@@ -4096,7 +4150,7 @@
               },
               {
                 "$ref": "#/components/schemas/Usage",
-                "description": "`None` while in flight, or after interruption when usage was lost.\nMissing counts must never be presented as confirmed zero usage."
+                "description": "`null` while in flight, or after interruption when usage was lost.\nMissing counts must never be presented as confirmed zero usage."
               }
             ]
           }
@@ -4183,7 +4237,7 @@
         "type": "string"
       },
       "RunSummary": {
-        "description": "One run in a chat's run listing: [`RunInspection`] without the chat it\nbelongs to, which the path already names, and without the manifest, which\ncan be large. `GET /api/v1/runs/{id}` has both.",
+        "description": "One run in a chat's run listing: `RunInspection` without the chat it\nbelongs to, which the path already names, and without the manifest, which\ncan be large. `GET /api/v1/runs/{id}` has both.",
         "properties": {
           "completed_at": {
             "format": "date-time",
@@ -4252,7 +4306,7 @@
               },
               {
                 "$ref": "#/components/schemas/Usage",
-                "description": "`None` while in flight, or when an interruption lost the counts."
+                "description": "`null` while in flight, or when an interruption lost the counts."
               }
             ]
           }
@@ -4418,7 +4472,7 @@
         "type": "object"
       },
       "SubmittedPart": {
-        "description": "One part the customer is submitting.\n\nOnly the two **user-role** kinds are representable. A customer cannot author\na `message`, a `reasoning` block or a `tool_call` — those come back from a\nmodel — so leaving them out makes the impossible submission unconstructible\nrather than merely rejected, and there is no branch anywhere below that has\nto check for one.",
+        "description": "One part the customer is submitting: a prompt, or the result of a tool call.\nMessages, reasoning and tool calls come from the model and cannot be submitted.",
         "discriminator": {
           "mapping": {
             "prompt": "#/components/schemas/SubmittedPrompt",
@@ -4635,6 +4689,28 @@
         ],
         "type": "object"
       },
+      "ToolCallsClosedUnansweredWarning": {
+        "description": "This submission left tool calls unanswered, so they were closed with a\nnote that their outcome is unknown. Legal, and how a chat moves on from a\ntool loop it abandons, but also exactly what a client that forgot one\nresult in a parallel batch looks like.",
+        "properties": {
+          "code": {
+            "enum": [
+              "tool_calls_closed_unanswered"
+            ],
+            "type": "string"
+          },
+          "tool_use_ids": {
+            "items": {
+              "$ref": "#/components/schemas/ToolUseId"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tool_use_ids",
+          "code"
+        ],
+        "type": "object"
+      },
       "ToolChoice": {
         "description": "Whether the model may, must or must not call a tool on this turn. \"auto\" (the default) lets the model decide; \"none\" forbids tool calls; \"required\" forces at least one; {\"type\": \"tool\", \"name\": ...} forces that tool, which must be among the request's tools or the namespace's saved tools. Applies to this turn only and is not stored.",
         "oneOf": [
@@ -4690,7 +4766,7 @@
             "$ref": "#/components/schemas/ToolName"
           },
           "strict": {
-            "description": "Ask the provider to guarantee the tool call validates against the schema.\n\n`None` means the customer did not say, which is distinct from `false`:\nthe providers' own defaults differ, and translating an unstated\npreference into an explicit `false` would silently opt a customer out of\na guarantee they never declined. Dropped when targeting Google, which has\nno equivalent.",
+            "description": "Ask the provider to guarantee the tool call validates against the schema.\n\n`null` means the customer did not say, which is distinct from `false`:\nthe providers' own defaults differ, and translating an unstated\npreference into an explicit `false` would silently opt a customer out of\na guarantee they never declined. Dropped when targeting Google, which has\nno equivalent.",
             "type": [
               "boolean",
               "null"
@@ -4806,7 +4882,7 @@
               },
               {
                 "$ref": "#/components/schemas/Truncation",
-                "description": "Replaces the matched `result` treatment on a part flagged `is_error`.\n`None` means errors follow the ordinary rule.\n\nWorth its own knob because failures split the customer base cleanly: for\none, a stack trace is the most valuable thing in the history; for the\nnext, it is a retry loop's worth of noise."
+                "description": "Replaces the matched `result` treatment on a part flagged `is_error`.\n`null` means errors follow the ordinary rule.\n\nWorth its own knob because failures split the customer base cleanly: for\none, a stack trace is the most valuable thing in the history; for the\nnext, it is a retry loop's worth of noise."
               }
             ]
           },
@@ -4847,7 +4923,7 @@
             "type": "object"
           }
         ],
-        "description": "One tool-bundle version with its definitions — the single-version shape, the\nsibling of [`InstructionResponse`]. The history endpoint returns bare\n[`ConfigVersionResponse`]s, because definitions are sealed and listing them\nwould be a fetch and a decrypt per row."
+        "description": "One tool-bundle version with its definitions — the single-version shape, the\nsibling of `InstructionResponse`. The history endpoint returns bare\n`ConfigVersionResponse`s, because definitions are sealed and listing them\nwould be a fetch and a decrypt per row."
       },
       "ToolShadowedWarning": {
         "description": "A namespace tool replaced a global tool of the same name. The union is\nkeyed on name, so this is how an override is *meant* to work — but it is\nalso exactly what a typo in a tool name looks like from the outside.",
@@ -4894,6 +4970,7 @@
         "discriminator": {
           "mapping": {
             "foreign_artifacts_stripped": "#/components/schemas/ForeignArtifactsStrippedWarning",
+            "max_tokens_raised": "#/components/schemas/MaxTokensRaisedWarning",
             "media_limit_exceeded": "#/components/schemas/MediaLimitExceededWarning",
             "media_unsupported": "#/components/schemas/MediaUnsupportedWarning",
             "reasoning_cannot_be_disabled": "#/components/schemas/ReasoningCannotBeDisabledWarning",
@@ -4932,6 +5009,9 @@
           },
           {
             "$ref": "#/components/schemas/StructuredOutputUnsupportedWarning"
+          },
+          {
+            "$ref": "#/components/schemas/MaxTokensRaisedWarning"
           }
         ]
       },
@@ -5075,7 +5155,7 @@
       },
       "UpdateChatRequest": {
         "additionalProperties": false,
-        "description": "Body for [`update`]. Every field is optional, and a field left out is left\nalone.\n\n`title` and `description` sent as `null` or `\"\"` are removed, the same\ncoercion create applies, so clearing a form field clears the label.\n`namespace` and `external_id` are not here and are refused as unknown\nfields rather than ignored: a client that sent one expected it to change.",
+        "description": "Every field is optional, and a field left out is left\nalone.\n\n`title` and `description` sent as `null` or `\"\"` are removed, the same\ncoercion create applies, so clearing a form field clears the label.\n`namespace` and `external_id` are not here and are refused as unknown\nfields rather than ignored: a client that sent one expected it to change.",
         "properties": {
           "description": {
             "oneOf": [
@@ -5160,7 +5240,7 @@
             "type": "integer"
           },
           "reasoning_tokens": {
-            "description": "The thinking share of [`Self::output_tokens`]. **A subset, not an\naddition** — reported for visibility, never summed into the total.",
+            "description": "The thinking share of `output_tokens`. **A subset, not an\naddition** — reported for visibility, never summed into the total.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -5309,7 +5389,7 @@
             "type": "object"
           }
         ],
-        "description": "One row of a report: an optional bucket, an optional group, and the measures.\n\nBoth are `Option` because the same row type serves all four query shapes, and\nwhich of them are populated is a property of the query rather than of the\nrow — the report echoes the query shape beside the rows so a reader never has\nto infer it."
+        "description": "One row of a report: an optional bucket, an optional group, and the measures.\nWhich of the two are present depends on the query's `bin` and `group_by`."
       },
       "UsageTotals": {
         "description": "The measures every row carries, whatever it is grouped by.\n\n`runs` counts **distinct run ids**, not events: a run that was compacted\nproduces two events naming it, and counting rows would report the busy runs\ntwice. Credits share the analytics source table but are excluded from this\nusage report.",
@@ -5412,6 +5492,12 @@
               },
               {
                 "$ref": "#/components/schemas/ModelRoutedWarning"
+              },
+              {
+                "$ref": "#/components/schemas/ToolCallsClosedUnansweredWarning"
+              },
+              {
+                "$ref": "#/components/schemas/ChatCreatedWithoutNamespaceWarning"
               }
             ]
           },
@@ -5458,6 +5544,9 @@
               },
               {
                 "$ref": "#/components/schemas/StructuredOutputUnsupportedWarning"
+              },
+              {
+                "$ref": "#/components/schemas/MaxTokensRaisedWarning"
               }
             ]
           },
@@ -5604,7 +5693,7 @@
         "operationId": "listChats",
         "parameters": [
           {
-            "description": "Scope to a namespace **and everything beneath it**. `acme/proj-7`\nreturns that scope's chats plus `acme/proj-7/user-99`'s and deeper.\nAbsent lists the whole organisation.\n\nA namespace with no chats is not an error — there is no registry, so\n\"empty\" and \"never used\" are the same state and both return `[]`.",
+            "description": "Scope to a namespace **and everything beneath it**. `acme/proj-7`\nreturns that scope's chats plus `acme/proj-7/user-99`'s and deeper.\nAbsent lists the whole organisation.\n\nA namespace with no chats is not an error — there is no registry, so\n\"empty\" and \"never used\" are the same state and both return `[]`.\n`namespace_prefix`, the name the delete route uses, is accepted too.",
             "in": "query",
             "name": "namespace",
             "required": false,
@@ -7578,7 +7667,7 @@
     },
     "/api/v1/chats/{chat_id}/responses": {
       "post": {
-        "description": "Submit a prompt or tool results. By default the answer streams as server-sent events: failures before the first byte use HTTP errors and later failures use the error event. With \"stream\": false the answer is one JSON object and every failure is an HTTP error; failures after the turn started carry details.run_id, and reusing an idempotency_key whose run finished, with the same input, returns that run's result with replayed: true. Dropping the connection does not cancel the turn. A chat already running a turn returns 409 chat_busy with Retry-After. A reused idempotency key otherwise returns 409 idempotency_key_reused with details.run_id. With wait_for_pending_tool_calls set, a submission that would close a recent unanswered tool call returns 409 tool_calls_pending with Retry-After. With tool_execution \"automation\", that window defaults to 30 seconds, and a tool_result for a call already closed with an unknown outcome is stored as a note and answered instead of refused.",
+        "description": "Submit a prompt or tool results. By default the answer streams as server-sent events: failures before the first byte use HTTP errors and later failures use the error event. With \"stream\": false the answer is one JSON object and every failure is an HTTP error; failures after the turn started carry details.run_id, and reusing an idempotency_key whose run finished, with the same input, returns that run again without running or charging it: its result with replayed: true, or, streaming, its blocks and done event. Dropping the connection does not cancel the turn. A chat already running a turn returns 409 chat_busy with Retry-After. A reused idempotency key otherwise returns 409 idempotency_key_reused with details.run_id. With wait_for_pending_tool_calls set, a submission that would close a recent unanswered tool call returns 409 tool_calls_pending with Retry-After. With tool_execution \"automation\", that window defaults to 30 seconds, and a tool_result for a call already closed with an unknown outcome is stored as a note and answered instead of refused.",
         "operationId": "createResponse",
         "parameters": [
           {
@@ -8521,7 +8610,7 @@
             "ApiKey": []
           }
         ],
-        "summary": "restoreBudget",
+        "summary": "Restore a context budget version",
         "tags": [
           "customer-api",
           "Configuration"
@@ -8728,7 +8817,7 @@
             "ApiKey": []
           }
         ],
-        "summary": "listInstructionVersions",
+        "summary": "List instruction versions",
         "tags": [
           "customer-api",
           "Configuration"
@@ -8940,7 +9029,7 @@
             "ApiKey": []
           }
         ],
-        "summary": "withdrawInstructions",
+        "summary": "Withdraw instructions",
         "tags": [
           "customer-api",
           "Configuration"
@@ -9154,7 +9243,7 @@
             "ApiKey": []
           }
         ],
-        "summary": "restoreInstructions",
+        "summary": "Restore an instruction version",
         "tags": [
           "customer-api",
           "Configuration"
@@ -9587,7 +9676,7 @@
             "ApiKey": []
           }
         ],
-        "summary": "listRetentionVersions",
+        "summary": "List retention policy versions",
         "tags": [
           "customer-api",
           "Configuration"
@@ -9799,7 +9888,7 @@
             "ApiKey": []
           }
         ],
-        "summary": "withdrawRetention",
+        "summary": "Withdraw a retention policy",
         "tags": [
           "customer-api",
           "Configuration"
@@ -9906,7 +9995,7 @@
             "ApiKey": []
           }
         ],
-        "summary": "restoreRetention",
+        "summary": "Restore a retention policy version",
         "tags": [
           "customer-api",
           "Configuration"
@@ -10016,7 +10105,7 @@
             "ApiKey": []
           }
         ],
-        "summary": "listToolVersions",
+        "summary": "List saved tool versions",
         "tags": [
           "customer-api",
           "Configuration"
@@ -10228,7 +10317,7 @@
             "ApiKey": []
           }
         ],
-        "summary": "withdrawTools",
+        "summary": "Withdraw saved tools",
         "tags": [
           "customer-api",
           "Configuration"
@@ -10442,7 +10531,7 @@
             "ApiKey": []
           }
         ],
-        "summary": "restoreTools",
+        "summary": "Restore a saved tool version",
         "tags": [
           "customer-api",
           "Configuration"
@@ -10837,6 +10926,7 @@
     },
     "/api/v1/version": {
       "get": {
+        "description": "The deployed API version and the commit it was built from. No API key needed.",
         "operationId": "get",
         "responses": {
           "200": {
@@ -10851,6 +10941,7 @@
           }
         },
         "security": [],
+        "summary": "Read the API version",
         "tags": [
           "Discovery"
         ]

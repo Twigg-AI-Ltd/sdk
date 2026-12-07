@@ -260,7 +260,7 @@ export interface paths {
         put?: never;
         /**
          * Submit a turn and get the answer
-         * @description Submit a prompt or tool results. By default the answer streams as server-sent events: failures before the first byte use HTTP errors and later failures use the error event. With "stream": false the answer is one JSON object and every failure is an HTTP error; failures after the turn started carry details.run_id, and reusing an idempotency_key whose run finished, with the same input, returns that run's result with replayed: true. Dropping the connection does not cancel the turn. A chat already running a turn returns 409 chat_busy with Retry-After. A reused idempotency key otherwise returns 409 idempotency_key_reused with details.run_id. With wait_for_pending_tool_calls set, a submission that would close a recent unanswered tool call returns 409 tool_calls_pending with Retry-After. With tool_execution "automation", that window defaults to 30 seconds, and a tool_result for a call already closed with an unknown outcome is stored as a note and answered instead of refused.
+         * @description Submit a prompt or tool results. By default the answer streams as server-sent events: failures before the first byte use HTTP errors and later failures use the error event. With "stream": false the answer is one JSON object and every failure is an HTTP error; failures after the turn started carry details.run_id, and reusing an idempotency_key whose run finished, with the same input, returns that run again without running or charging it: its result with replayed: true, or, streaming, its blocks and done event. Dropping the connection does not cancel the turn. A chat already running a turn returns 409 chat_busy with Retry-After. A reused idempotency key otherwise returns 409 idempotency_key_reused with details.run_id. With wait_for_pending_tool_calls set, a submission that would close a recent unanswered tool call returns 409 tool_calls_pending with Retry-After. With tool_execution "automation", that window defaults to 30 seconds, and a tool_result for a call already closed with an unknown outcome is stored as a note and answered instead of refused.
          */
         post: operations["createResponse"];
         delete?: never;
@@ -370,7 +370,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** restoreBudget */
+        /** Restore a context budget version */
         post: operations["restoreBudget"];
         delete?: never;
         options?: never;
@@ -402,7 +402,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** listInstructionVersions */
+        /** List instruction versions */
         get: operations["listInstructionVersions"];
         put?: never;
         /** Publish system instructions */
@@ -423,7 +423,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** withdrawInstructions */
+        /** Withdraw instructions */
         delete: operations["withdrawInstructions"];
         options?: never;
         head?: never;
@@ -456,7 +456,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** restoreInstructions */
+        /** Restore an instruction version */
         post: operations["restoreInstructions"];
         delete?: never;
         options?: never;
@@ -522,7 +522,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** listRetentionVersions */
+        /** List retention policy versions */
         get: operations["listRetentionVersions"];
         put?: never;
         /** Publish retention policy */
@@ -543,7 +543,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** withdrawRetention */
+        /** Withdraw a retention policy */
         delete: operations["withdrawRetention"];
         options?: never;
         head?: never;
@@ -559,7 +559,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** restoreRetention */
+        /** Restore a retention policy version */
         post: operations["restoreRetention"];
         delete?: never;
         options?: never;
@@ -574,7 +574,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** listToolVersions */
+        /** List saved tool versions */
         get: operations["listToolVersions"];
         put?: never;
         /** Publish saved tools */
@@ -595,7 +595,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** withdrawTools */
+        /** Withdraw saved tools */
         delete: operations["withdrawTools"];
         options?: never;
         head?: never;
@@ -628,7 +628,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** restoreTools */
+        /** Restore a saved tool version */
         post: operations["restoreTools"];
         delete?: never;
         options?: never;
@@ -741,6 +741,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /**
+         * Read the API version
+         * @description The deployed API version and the commit it was built from. No API key needed.
+         */
         get: operations["get"];
         put?: never;
         post?: never;
@@ -829,7 +833,7 @@ export interface components {
         };
         /** Format: uuid */
         ApiKeyId: string;
-        /** @description `None` covers events with no key: console-initiated work, and credits. */
+        /** @description `null` covers events with no key: console-initiated work, and credits. */
         ApiKeyUsageGroup: {
             api_key_id?: null | components["schemas"]["ApiKeyId"];
             /**
@@ -980,6 +984,18 @@ export interface components {
              */
             user_metadata: components["schemas"]["UserMetadata"];
         };
+        /**
+         * @description This request created the chat by external id with no namespace, so no
+         *     namespace's instructions, tools or budgets apply to it, now or later: a
+         *     chat's namespace is fixed when it is created.
+         */
+        ChatCreatedWithoutNamespaceWarning: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "chat_created_without_namespace";
+        };
         ChatDescription: string;
         /** Format: uuid */
         ChatId: string;
@@ -1065,7 +1081,7 @@ export interface components {
              */
             unsettled_runs: number;
         };
-        /** @description What [`delete_subtree`] deleted. */
+        /** @description How many chats a namespace delete removed. */
         ChatsDeleted: {
             /**
              * Format: int64
@@ -1132,7 +1148,7 @@ export interface components {
             version: number;
         };
         /** @description Something legal but worth saying out loud. */
-        ConfigWarning: components["schemas"]["ToolShadowedWarning"] | components["schemas"]["GlobalInstructionReplacedWarning"] | components["schemas"]["GlobalToolsReplacedWarning"] | components["schemas"]["RetentionPolicyOverriddenWarning"] | components["schemas"]["ContextBudgetResolvedAtWarning"] | components["schemas"]["HistoryDroppedWarning"] | components["schemas"]["ProviderKeyPausedWarning"] | components["schemas"]["ProviderKeyFellThroughWarning"] | components["schemas"]["ModelRoutedWarning"];
+        ConfigWarning: components["schemas"]["ToolShadowedWarning"] | components["schemas"]["GlobalInstructionReplacedWarning"] | components["schemas"]["GlobalToolsReplacedWarning"] | components["schemas"]["RetentionPolicyOverriddenWarning"] | components["schemas"]["ContextBudgetResolvedAtWarning"] | components["schemas"]["HistoryDroppedWarning"] | components["schemas"]["ProviderKeyPausedWarning"] | components["schemas"]["ProviderKeyFellThroughWarning"] | components["schemas"]["ModelRoutedWarning"] | components["schemas"]["ToolCallsClosedUnansweredWarning"] | components["schemas"]["ChatCreatedWithoutNamespaceWarning"];
         /** @description Configuration warnings; emitted second, and may repeat after compaction. */
         ConfigWarningsEvent: {
             data: components["schemas"]["ConfigWarningsEventData"];
@@ -1182,7 +1198,7 @@ export interface components {
             model_id?: null | components["schemas"]["ModelId"];
         };
         /**
-         * @description Body for [`create`]. Every field is optional — the minimum viable request is
+         * @description Every field is optional — the minimum viable request is
          *     `{}`, which opens a chat in the org's default scope with no labels.
          *
          *     The org is deliberately absent: it comes off the authenticated key, so a
@@ -1236,9 +1252,9 @@ export interface components {
              *     content, the text concatenated, the pending tool calls with their
              *     arguments, usage and cost. Errors are then HTTP statuses throughout,
              *     including failures after the turn started, which carry `details.run_id`.
-             *     With `false`, reusing an `idempotency_key` whose run finished, with the
-             *     same `input`, returns that run's result again, with `replayed: true`,
-             *     instead of a 409. Send a key with every non-streaming request: a turn
+             *     Reusing an `idempotency_key` whose run finished, with the same `input`,
+             *     returns that run again instead of a 409: with `false`, its result with
+             *     `replayed: true`; streaming, its blocks and `done`. Send a key with every non-streaming request: a turn
              *     that outlasts the request returns `504 response_timeout`, and only a key
              *     makes retrying it safe.
              */
@@ -1592,7 +1608,7 @@ export interface components {
             type: "tool_result";
         };
         IdempotencyKey: string;
-        /** @description Body for [`import`]. */
+        /** @description The request body. */
         ImportChatRequest: {
             chat?: null | components["schemas"]["OpenChatRequest"];
             /** @description The conversation, oldest first. */
@@ -1737,6 +1753,24 @@ export interface components {
         /** @enum {string} */
         LlmErrorKind: "auth" | "rate_limited" | "overloaded" | "model_not_found" | "invalid_request" | "unknown";
         MarkupPercent: string;
+        /**
+         * @description `max_tokens` was below the smallest output ceiling the provider accepts
+         *     (OpenAI refuses fewer than 16), so the ceiling sent was raised to that
+         *     minimum rather than the turn failing. The answer may be up to `applied`
+         *     tokens long.
+         */
+        MaxTokensRaisedWarning: {
+            /** Format: int32 */
+            applied: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "max_tokens_raised";
+            model: string;
+            /** Format: int32 */
+            requested: number;
+        };
         MediaCapabilities: {
             assistant: components["schemas"]["MediaPolicy"];
             /** @description False means legacy adapter defaults, not verified model-level support. */
@@ -1858,7 +1892,7 @@ export interface components {
             data: components["schemas"]["Namespace"][];
         };
         /**
-         * @description `None` is the org-global scope — chats created without a namespace — not
+         * @description `null` is the org-global scope — chats created without a namespace — not
          *     an unknown one.
          */
         NamespaceUsageGroup: {
@@ -1993,7 +2027,7 @@ export interface components {
         };
         /**
          * @description Body for publishing a retention policy. `rules` is validated into
-         *     [`RetentionRules`] at the boundary, so an unreachable rule, a truncation that
+         *     `RetentionRules` at the boundary, so an unreachable rule, a truncation that
          *     could never cut anything, or an unknown schema version is a 422 before the
          *     handler runs.
          *
@@ -2006,7 +2040,7 @@ export interface components {
         };
         /**
          * @description Body for publishing a tool bundle. `definitions` is validated into a
-         *     [`ToolBundle`] at the boundary, so a malformed bundle is a 422 before the
+         *     `ToolBundle` at the boundary, so a malformed bundle is a 422 before the
          *     handler runs.
          */
         PublishToolsRequest: {
@@ -2027,7 +2061,7 @@ export interface components {
          * @description Reasoning was switched **off** and the provider has no way to express
          *     that, so thinking remained enabled.
          *
-         *     The mirror of [`ReasoningNotSupported`](Self::ReasoningNotSupported), and
+         *     The mirror of `ReasoningNotSupported`, and
          *     the reason it is a warning rather than something to swallow: the customer
          *     gets more than they asked for *and is billed for it*. The Responses API
          *     has no "off" every vendor behind it accepts — the candidates are
@@ -2100,7 +2134,7 @@ export interface components {
         /**
          * @description The budget half of a resolution.
          *
-         *     Separate from [`ResolvedConfig`] because it is resolved at a different moment
+         *     Separate from `ResolvedConfig` because it is resolved at a different moment
          *     and over one axis more: config resolution answers "what is configured for
          *     this namespace", which a customer can ask without naming a model, while a
          *     budget is resolved over namespace *and* model and only means something once a
@@ -2126,7 +2160,7 @@ export interface components {
              */
             estimated_tokens: components["schemas"]["TokenEstimate"];
             /**
-             * @description `None` when neither scope has an active instruction — distinct from an
+             * @description `null` when neither scope has an active instruction — distinct from an
              *     empty string, which would be an instruction that says nothing.
              */
             instructions?: string | null;
@@ -2332,7 +2366,7 @@ export interface components {
              *     whose entire point is that there is one.
              *
              *     Hoisted out of the tool section when prose truncation arrived: the
-             *     alternative was a second identical field on [`TextRules`], which is how a
+             *     alternative was a second identical field on `TextRules`, which is how a
              *     shared metric quietly becomes two that drift.
              */
             verbatim_within?: components["schemas"]["RecencyThreshold"];
@@ -2389,7 +2423,7 @@ export interface components {
             /** Format: date-time */
             completed_at: string | null;
             /**
-             * @description What it was charged, once settled. `None` covers both "still running" and
+             * @description What it was charged, once settled. `null` covers both "still running" and
              *     "finished but not yet settled" — a sweep may be seconds or hours behind,
              *     and the two are the same fact to a reader: no charge has landed yet.
              */
@@ -2451,7 +2485,7 @@ export interface components {
         /** @enum {string} */
         RunStatus: "running" | "succeeded" | "failed" | "cancelled";
         /**
-         * @description One run in a chat's run listing: [`RunInspection`] without the chat it
+         * @description One run in a chat's run listing: `RunInspection` without the chat it
          *     belongs to, which the path already names, and without the manifest, which
          *     can be large. `GET /api/v1/runs/{id}` has both.
          */
@@ -2546,13 +2580,8 @@ export interface components {
             mime: string;
         };
         /**
-         * @description One part the customer is submitting.
-         *
-         *     Only the two **user-role** kinds are representable. A customer cannot author
-         *     a `message`, a `reasoning` block or a `tool_call` — those come back from a
-         *     model — so leaving them out makes the impossible submission unconstructible
-         *     rather than merely rejected, and there is no branch anywhere below that has
-         *     to check for one.
+         * @description One part the customer is submitting: a prompt, or the result of a tool call.
+         *     Messages, reasoning and tool calls come from the model and cannot be submitted.
          */
         SubmittedPart: components["schemas"]["SubmittedPrompt"] | components["schemas"]["SubmittedToolResult"];
         /** @description The customer's own turn. */
@@ -2658,6 +2687,20 @@ export interface components {
             tool_name: components["schemas"]["ToolName"];
             tool_use_id: components["schemas"]["ToolUseId"];
         };
+        /**
+         * @description This submission left tool calls unanswered, so they were closed with a
+         *     note that their outcome is unknown. Legal, and how a chat moves on from a
+         *     tool loop it abandons, but also exactly what a client that forgot one
+         *     result in a parallel batch looks like.
+         */
+        ToolCallsClosedUnansweredWarning: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            code: "tool_calls_closed_unanswered";
+            tool_use_ids: components["schemas"]["ToolUseId"][];
+        };
         /** @description Whether the model may, must or must not call a tool on this turn. "auto" (the default) lets the model decide; "none" forbids tool calls; "required" forces at least one; {"type": "tool", "name": ...} forces that tool, which must be among the request's tools or the namespace's saved tools. Applies to this turn only and is not stored. */
         ToolChoice: ("auto" | "none" | "required") | components["schemas"]["NamedToolChoice"];
         /**
@@ -2682,7 +2725,7 @@ export interface components {
             /**
              * @description Ask the provider to guarantee the tool call validates against the schema.
              *
-             *     `None` means the customer did not say, which is distinct from `false`:
+             *     `null` means the customer did not say, which is distinct from `false`:
              *     the providers' own defaults differ, and translating an unstated
              *     preference into an explicit `false` would silently opt a customer out of
              *     a guarantee they never declined. Dropped when targeting Google, which has
@@ -2747,8 +2790,8 @@ export interface components {
         ToolSchemaId: string;
         /**
          * @description One tool-bundle version with its definitions — the single-version shape, the
-         *     sibling of [`InstructionResponse`]. The history endpoint returns bare
-         *     [`ConfigVersionResponse`]s, because definitions are sealed and listing them
+         *     sibling of `InstructionResponse`. The history endpoint returns bare
+         *     `ConfigVersionResponse`s, because definitions are sealed and listing them
          *     would be a fetch and a decrypt per row.
          */
         ToolSchemaResponse: components["schemas"]["ConfigVersionResponse"] & {
@@ -2781,7 +2824,7 @@ export interface components {
             result?: components["schemas"]["Truncation"];
         };
         ToolUseId: string;
-        TranslationWarning: components["schemas"]["MediaLimitExceededWarning"] | components["schemas"]["MediaUnsupportedWarning"] | components["schemas"]["ReasoningNotSupportedWarning"] | components["schemas"]["ReasoningCannotBeDisabledWarning"] | components["schemas"]["ReasoningEffortClampedWarning"] | components["schemas"]["ToolFieldDroppedWarning"] | components["schemas"]["ForeignArtifactsStrippedWarning"] | components["schemas"]["ToolChoiceDowngradedWarning"] | components["schemas"]["StructuredOutputUnsupportedWarning"];
+        TranslationWarning: components["schemas"]["MediaLimitExceededWarning"] | components["schemas"]["MediaUnsupportedWarning"] | components["schemas"]["ReasoningNotSupportedWarning"] | components["schemas"]["ReasoningCannotBeDisabledWarning"] | components["schemas"]["ReasoningEffortClampedWarning"] | components["schemas"]["ToolFieldDroppedWarning"] | components["schemas"]["ForeignArtifactsStrippedWarning"] | components["schemas"]["ToolChoiceDowngradedWarning"] | components["schemas"]["StructuredOutputUnsupportedWarning"] | components["schemas"]["MaxTokensRaisedWarning"];
         /** @description Model compatibility warnings before content starts. */
         TranslationWarningsEvent: {
             data: components["schemas"]["TranslationWarningsEventData"];
@@ -2835,7 +2878,7 @@ export interface components {
         TrustLevel: "trusted" | "customer_data" | "untrusted";
         UpdateBody: string;
         /**
-         * @description Body for [`update`]. Every field is optional, and a field left out is left
+         * @description Every field is optional, and a field left out is left
          *     alone.
          *
          *     `title` and `description` sent as `null` or `""` are removed, the same
@@ -2880,7 +2923,7 @@ export interface components {
             output_tokens: number;
             /**
              * Format: int32
-             * @description The thinking share of [`Self::output_tokens`]. **A subset, not an
+             * @description The thinking share of `output_tokens`. **A subset, not an
              *     addition** — reported for visibility, never summed into the total.
              */
             reasoning_tokens: number;
@@ -2920,11 +2963,7 @@ export interface components {
         };
         /**
          * @description One row of a report: an optional bucket, an optional group, and the measures.
-         *
-         *     Both are `Option` because the same row type serves all four query shapes, and
-         *     which of them are populated is a property of the query rather than of the
-         *     row — the report echoes the query shape beside the rows so a reader never has
-         *     to infer it.
+         *     Which of the two are present depends on the query's `bin` and `group_by`.
          */
         UsageRow: components["schemas"]["UsageTotals"] & {
             /** Format: date-time */
@@ -2978,10 +3017,10 @@ export interface components {
         UserMetadata: Record<string, unknown>;
         /** @description Keys to set on the chat's user_metadata. A key sent as null is removed; keys left out are kept. Each value replaces the stored one whole, nested objects included. The merged result must be at most 1024 bytes when serialized compactly. */
         UserMetadataPatch: Record<string, unknown>;
-        Warning_ConfigWarning: (components["schemas"]["ToolShadowedWarning"] | components["schemas"]["GlobalInstructionReplacedWarning"] | components["schemas"]["GlobalToolsReplacedWarning"] | components["schemas"]["RetentionPolicyOverriddenWarning"] | components["schemas"]["ContextBudgetResolvedAtWarning"] | components["schemas"]["HistoryDroppedWarning"] | components["schemas"]["ProviderKeyPausedWarning"] | components["schemas"]["ProviderKeyFellThroughWarning"] | components["schemas"]["ModelRoutedWarning"]) & {
+        Warning_ConfigWarning: (components["schemas"]["ToolShadowedWarning"] | components["schemas"]["GlobalInstructionReplacedWarning"] | components["schemas"]["GlobalToolsReplacedWarning"] | components["schemas"]["RetentionPolicyOverriddenWarning"] | components["schemas"]["ContextBudgetResolvedAtWarning"] | components["schemas"]["HistoryDroppedWarning"] | components["schemas"]["ProviderKeyPausedWarning"] | components["schemas"]["ProviderKeyFellThroughWarning"] | components["schemas"]["ModelRoutedWarning"] | components["schemas"]["ToolCallsClosedUnansweredWarning"] | components["schemas"]["ChatCreatedWithoutNamespaceWarning"]) & {
             message: string;
         };
-        Warning_TranslationWarning: (components["schemas"]["MediaLimitExceededWarning"] | components["schemas"]["MediaUnsupportedWarning"] | components["schemas"]["ReasoningNotSupportedWarning"] | components["schemas"]["ReasoningCannotBeDisabledWarning"] | components["schemas"]["ReasoningEffortClampedWarning"] | components["schemas"]["ToolFieldDroppedWarning"] | components["schemas"]["ForeignArtifactsStrippedWarning"] | components["schemas"]["ToolChoiceDowngradedWarning"] | components["schemas"]["StructuredOutputUnsupportedWarning"]) & {
+        Warning_TranslationWarning: (components["schemas"]["MediaLimitExceededWarning"] | components["schemas"]["MediaUnsupportedWarning"] | components["schemas"]["ReasoningNotSupportedWarning"] | components["schemas"]["ReasoningCannotBeDisabledWarning"] | components["schemas"]["ReasoningEffortClampedWarning"] | components["schemas"]["ToolFieldDroppedWarning"] | components["schemas"]["ForeignArtifactsStrippedWarning"] | components["schemas"]["ToolChoiceDowngradedWarning"] | components["schemas"]["StructuredOutputUnsupportedWarning"] | components["schemas"]["MaxTokensRaisedWarning"]) & {
             message: string;
         };
     };
@@ -3022,6 +3061,7 @@ export interface operations {
                  *
                  *     A namespace with no chats is not an error — there is no registry, so
                  *     "empty" and "never used" are the same state and both return `[]`.
+                 *     `namespace_prefix`, the name the delete route uses, is accepted too.
                  */
                 namespace?: components["schemas"]["Namespace"];
                 /**
